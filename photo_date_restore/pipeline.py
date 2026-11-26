@@ -10,7 +10,7 @@ import io
 import os
 import shutil
 import tempfile
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Callable, Dict, List, Optional
@@ -499,7 +499,8 @@ def _build_row(dir_path: Path, opts: Options, ctx: dict, decision: Optional[Deci
         return row
 
     if file_type.upper() not in SUPPORTED_WRITE_TYPES and decision.planned_metadata_action == "WRITE":
-        row["planned_metadata_action"] = "SKIP_TIMEZONE_REQUIRED"  # reuse: skip, format unsupported
+        decision = replace(decision, planned_metadata_action="SKIP_TIMEZONE_REQUIRED")
+        row["planned_metadata_action"] = decision.planned_metadata_action
         row["message"] = (row["message"] + "; " if row["message"] else "") + f"UNSUPPORTED_FORMAT_FOR_METADATA({file_type})"
 
     try:
