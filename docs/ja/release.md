@@ -17,19 +17,20 @@ ditto -c -k --sequesterRsrc --keepParent \
 展開して `.app` が起動することを確認します。
 
 ```bash
-mkdir -p /tmp/photo-date-restore-test
+verify_dir=$(mktemp -d "${TMPDIR:-/tmp}/photo-date-restore-test.XXXXXX")
 ditto -x -k \
   "release/Photo-Date-Restore-v1.2.0-macOS-Apple-Silicon.zip" \
-  /tmp/photo-date-restore-test
+  "$verify_dir"
 ```
 
-ZIP の全階層と展開先に `.DS_Store` がないことを確認します。下の 1 番目と 3 番目のコマンドは出力なしが正常です。2 番目のコマンドで `__MACOSX/` と `._*` の項目も確認します。
+ZIP と展開先の全階層を確認します。下の 1 番目と 3 番目の確認コマンドは、`.DS_Store` と `._.DS_Store` がなければ出力しません。2 番目と 4 番目の確認コマンドが列挙する `__MACOSX` と `._*` の項目も確認します。
 
 ```bash
 archive="release/Photo-Date-Restore-v1.2.0-macOS-Apple-Silicon.zip"
 zipinfo -1 "$archive" | grep -E '(^|/)(\._)?\.DS_Store$'
-zipinfo -1 "$archive" | grep -E '(^|/)(__MACOSX/|\._[^/]+)'
-find /tmp/photo-date-restore-test -name .DS_Store
+zipinfo -1 "$archive" | grep -E '(^|/)(__MACOSX(/|$)|\._[^/]+)'
+find "$verify_dir" \( -name .DS_Store -o -name ._.DS_Store \)
+find "$verify_dir" \( -name __MACOSX -o -name '._*' \)
 ```
 
 `ditto -c` には除外オプションがありません。`.DS_Store` や対応する `._.DS_Store` が見つかった場合は、生成物の `dist/Photo Date Restore.app` 内にある `.DS_Store` を削除して ZIP を作り直し、空の展開先で再確認します。ソース側のファイルは削除しません。

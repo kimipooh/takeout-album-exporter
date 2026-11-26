@@ -33,14 +33,16 @@ photo.jpg.supplemental-metadata.json
 
 The tool uniquely matches JSON in the same directory and does not overwrite a trustworthy existing capture time. When a JSON `photoTakenTime` is uniquely matched and timezone evidence is sufficient, it restores the capture time and writes `DateTimeOriginal` / `CreateDate` for JPEG/TIFF. If a JPEG/TIFF originally has no EXIF, ExifTool may create a new EXIF metadata block. When timezone cannot be determined, it does not guess or write capture metadata and repairs only `mtime`. It never uses JSON `creationTime` as capture time.
 
+Filesystem `mtime` is the file's modification time. EXIF/XMP capture datetime is embedded metadata. On HEIC/HEIF and video, date restoration sets only `mtime` and leaves embedded metadata untouched.
+
 
 ## v1.2.0: normal/strict modes and detailed reports
 
-Normal mode is the new default. This changes v1.1.0, which always stopped date changes for ambiguous JSON matches. CLI `--strict-json-match` or GUI `Don't change dates when the JSON match is not unique (strict)` (default OFF) restores that stop behavior.
+Normal mode is the new default. This changes v1.1.0, which always stopped date changes for ambiguous JSON matches. CLI `--strict-json-match` or GUI `Don't change dates when the JSON match is not unique (strict)` (default OFF) enables strict mode, which reports ambiguous JSON matches as `AMBIGUOUS_JSON` and skips date restoration for both embedded metadata and `mtime`.
 
 | Situation | Normal | Strict |
 | --- | --- | --- |
-| Unique JSON | Unchanged v1.1.0 behavior | Same |
+| Unique JSON | Standard unique-match rules | Same |
 | No JSON | Unchanged, no date change (`NO_JSON`) | Same |
 | Ambiguous JSON + EXIF capture date + explicit offset / GPS / safe siblings / `--timezone` | Set mtime from file evidence; keep JSON and record a note | No change, needs review |
 | Ambiguous JSON + EXIF, no timezone evidence | No change, needs review (`TIMEZONE_UNRESOLVED`) | No change |
@@ -52,7 +54,7 @@ Capture datetime, timezone evidence, and JSON matching are judged separately. Th
 
 Offset priority in the ambiguous path is `EXPLICIT` → `GPS` → `INFERRED` → `CLI`. An explicit offset is used only for `EXIF:DateTimeOriginal` with its own `OffsetTimeOriginal`. Conflicting EXPLICIT and GPS evidence stops with `EVIDENCE_CONFLICT`. Sibling inference uses at least three consistent, uniquely matched witnesses. `--timezone` is evaluated at the capture wall-clock time: repeated/non-existent DST times need review with `DST_AMBIGUOUS` / `DST_NONEXISTENT`. When stronger evidence already resolves the instant, it is retained and a differing or DST-unresolved CLI timezone is recorded as `TIMEZONE_ARG_DIFFERS`. Machine timezone is never used. An ambiguous file with only fallback `EXIF:ModifyDate` remains unchanged as low confidence; normal mode reports `LOW_CONFIDENCE_CAPTURE_DATETIME`. Unique-match ModifyDate behavior is unchanged.
 
-To save details in the GUI, enable `Save detailed report` (default OFF) and choose a path with the existing `Select...` button. CSV is the default; JSONL remains selectable. CLI uses `--report PATH`, optionally `--report-format csv|jsonl`. A dry run can save an explicitly requested report and create its parent directories, including OUTPUT if the report is saved there. Media and sidecar JSON stay untouched.
+To save details in the GUI, enable `Save detailed report` (default OFF) and choose a path with the existing `Select...` button. CSV is the default; JSONL remains selectable. CLI uses `--report PATH`, optionally `--report-format csv|jsonl`. CSV defaults to UTF-8 with a BOM. The CLI's `--csv-no-bom` option omits it. The GUI saves CSV with a BOM. A dry run can save an explicitly requested report and create its parent directories, including OUTPUT if the report is saved there. Media and sidecar JSON stay untouched.
 
 Report paths inside INPUT, protected `sources/`, or the `--move-json` destination are rejected, as are existing directories/special files and media or `.json` extensions. Checks resolve symlinks. Paths inside OUTPUT are allowed. Existing reports are never silently overwritten: CLI needs `--overwrite-report` or a TTY `[y/N]` prompt; non-interactive unapproved replacement is rejected before processing. GUI asks `Replace existing report?` before Start; No cancels starting. Report-save failure is shown separately, retaining media results without rerunning processing (CLI exit 4). On Cancel, the log says the report contains only processed files with finalized rows.
 
@@ -64,7 +66,7 @@ See the [usage guide](docs/en/usage.md#compatibility-appended-columns-and-exit-c
 
 - Restores capture datetime and filesystem `mtime` for Google Photos images and videos by matching sidecar JSON against existing EXIF/XMP; with sufficient evidence, JPEG/TIFF can gain missing EXIF capture timestamps, and a new EXIF metadata block may be created when none existed
 - Dry run by default; writes only when `--apply` is given explicitly
-- Copy mode first, leaving the original data untouched (the GUI is copy mode only)
+- Copy mode first, leaving the original data untouched (the GUI is copy mode only). A copy with no date change inherits the input's `mtime`. On apply, the detailed report records the output copy's actual `mtime` in `new_mtime`.
 - Verbose output with a user-facing explanation for each processed file
 - Audit report (CSV / JSONL) recording the internal statuses
 - Safety-first timezone handling that uses only evidence-backed timezones

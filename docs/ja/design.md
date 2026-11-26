@@ -581,8 +581,8 @@ EXPLICIT（本体の明示オフセットタグ、または --timezone 一致）
           （UTC 絶対時刻はそのまま `os.utime` に渡せるため）
        └─ §8 のラダーでタイムゾーンが確定できるか判定
             ├─ 確定できた（EXPLICIT / GPS / INFERRED / CLI）
-            │     └─ ローカル時刻へ変換し、EXIF DateTimeOriginal / CreateDate /
-            │        OffsetTimeOriginal を **追記**（既存タグは破壊しない）
+            │     └─ 対応形式ではローカル撮影日時とオフセットを **追記**（§9.2）
+            │        HEIC / HEIF や動画は mtime のみを復元
             │        status: JSON_TIME_USED / datetime_source: PHOTO_TAKEN_TIME
             └─ 確定できなかった
                   └─ **ローカル日時メタデータの書き込みは SKIP**（推測で書かない）
@@ -665,8 +665,8 @@ GPTH の Issue #436 / #450 で報告されている「日付がおかしい」�
 仮にオフセットの推定が外れても、失われるのは「壁時計の見え方」だけで、
 オフセットを解釈できるビューアなら正しい瞬間を表示できる。オフセットを書かない場合、推定ミスは復旧不能な情報損失になる。
 
-動画では `Keys:CreationDate`（オフセット付き）と `QuickTime:*Date`（UTC）を
-`-api QuickTimeUTC=1` 経由で書くことで同じ性質が得られる（§3.7 で実測）。
+動画の書き込みを将来実装する場合は、`Keys:CreationDate`（オフセット付き）と
+`QuickTime:*Date`（UTC）を `-api QuickTimeUTC=1` 経由で書く案がある。現行版の動画は mtime のみを復元する（§9.3）。
 
 ### 8.4 代替モード
 
@@ -860,7 +860,7 @@ OUTPUT/
 3. サイズを照合（コピー破損の簡易検知）
 4. exiftool で EXIF 書き込み（必要な場合のみ）
 5. 読み戻し検証（§9.4）
-6. os.utime で mtime/atime を設定
+6. 撮影日時に復元する場合は os.utime で mtime/atime を設定。日時を変更しないコピーには入力の mtime を引き継ぐ。apply 後の new_mtime には出力の実際の mtime を記録する
 7. 検証失敗時は出力ファイルを削除して ERROR 記録（原本は無傷）
 ```
 
@@ -1070,7 +1070,7 @@ dry-run では `NoOpApplier` を注入する。**個々のロジックに `if dr
 | `EXIF_JSON_MATCH_TZ_INFERRED` | 差分が同一ディレクトリ内の兄弟ファイル（3 件以上）から一貫して確認された tz 差として説明できる（**追補**） |
 | `EXIF_JSON_POSSIBLE_TZ` | 15 分刻み・14 時間以内で tz 差の可能性はあるが、単一ファイルの差分のみで根拠が弱い（**追補**。書き込みは行うが要確認扱い） |
 | `EXIF_JSON_CONFLICT` | 説明できない食い違い。書き込みしない |
-| `JSON_TIME_USED` | JSON `photoTakenTime` からタイムゾーン確定のうえで撮影日時メタデータと mtime の両方を復元（旧 `OK_JSON`。**追補**で名称変更） |
+| `JSON_TIME_USED` | JSON `photoTakenTime` からタイムゾーン確定のうえで mtime を復元し、書き込み対応形式では撮影日時メタデータも復元（旧 `OK_JSON`。**追補**で名称変更） |
 | `JSON_TIME_MTIME_ONLY` | JSON `photoTakenTime`（UTC 絶対時刻）から **mtime のみ** 復元。タイムゾーン未確定のためローカル日時メタデータは書かない（**追補**。§7 ケース【B】） |
 | `TIMEZONE_REQUIRED_FOR_METADATA` | `JSON_TIME_MTIME_ONLY` / `NO_CHANGE` の `message` に付与する理由コード。メタデータ書き込みにはタイムゾーン確定が必要である旨を示す（**追補**） |
 | `NO_JSON` | sidecar が見つからない |
@@ -1582,11 +1582,11 @@ Codex CLI への引き継ぎ単位として、以下のフェーズに分割す�
 
 ## 2026-11-10 追補: v1.2.0 通常／strict モードと詳細レポート
 
-通常モードが新しい既定です。JSON 対応が曖昧なら常に停止した v1.1.0 から動作が変わります。CLI の `--strict-json-match`、GUI の `Don't change dates when the JSON match is not unique (strict)`（既定 OFF）で従来の停止動作を選べます。
+通常モードが新しい既定です。JSON 対応が曖昧なら常に停止した v1.1.0 から動作が変わります。CLI の `--strict-json-match`、GUI の `Don't change dates when the JSON match is not unique (strict)`（既定 OFF）で strict モードを選ぶと、JSON の対応が曖昧なファイルを `AMBIGUOUS_JSON` として報告し、埋め込みメタデータと `mtime` の日時修復をスキップします。
 
 | 状況 | 通常モード | strict モード |
 | --- | --- | --- |
-| JSON が一意 | v1.1.0 の動作を維持 | 同じ |
+| JSON が一意 | 一意対応時の通常の判定 | 同じ |
 | JSON なし | 変更なし（`NO_JSON`） | 同じ |
 | 曖昧な JSON ＋ EXIF 撮影日時 ＋ 明示 offset / GPS / 安全な siblings / `--timezone` | ファイル自身の根拠で mtime 設定。JSON 保持、注意を記録 | 変更なし、要確認 |
 | 曖昧な JSON ＋ EXIF、timezone 根拠なし | 変更なし、要確認（`TIMEZONE_UNRESOLVED`） | 変更なし |
@@ -1596,9 +1596,9 @@ Codex CLI への引き継ぎ単位として、以下のフェーズに分割す�
 
 撮影日時、timezone 根拠、JSON 対応は独立に判断します。曖昧な経路では埋め込み metadata を一切書かず、JSON を移動せず、他ファイルへの sibling 推定根拠にも使いません。`NO_JSON` の動作は両モードとも不変です。
 
-曖昧な経路の offset 優先順は `EXPLICIT` → `GPS` → `INFERRED` → `CLI`。明示 offset は `EXIF:DateTimeOriginal` に属する `OffsetTimeOriginal` だけを使います。EXPLICIT と GPS が矛盾すれば `EVIDENCE_CONFLICT` で停止します。一意に対応した siblings 3件以上の整合した根拠だけを推定に使います。`--timezone` は撮影日のローカル時刻で評価し、DST 重複・欠落時刻はそれぞれ `DST_AMBIGUOUS` / `DST_NONEXISTENT` で要確認です。より強い根拠で解決済みなら、その根拠を保持し CLI timezone との差を `TIMEZONE_ARG_DIFFERS` に記録します。端末の timezone は使用しません。`EXIF:ModifyDate` しかない曖昧ケースは低信頼のため変更せず、通常モードでは `LOW_CONFIDENCE_CAPTURE_DATETIME` を記録します（一意対応時の ModifyDate 動作は不変）。
+曖昧な経路の offset 優先順は `EXPLICIT` → `GPS` → `INFERRED` → `CLI`。明示 offset は `EXIF:DateTimeOriginal` に属する `OffsetTimeOriginal` だけを使います。EXPLICIT と GPS が矛盾すれば `EVIDENCE_CONFLICT` で停止します。一意に対応した siblings 3件以上の整合した根拠だけを推定に使います。`--timezone` は撮影日のローカル時刻で評価し、DST 重複・欠落時刻はそれぞれ `DST_AMBIGUOUS` / `DST_NONEXISTENT` で要確認です。より強い根拠で解決済みなら、その根拠を保持し、CLI timezone が異なる場合や DST のため解決できない場合は `TIMEZONE_ARG_DIFFERS` に記録します。端末の timezone は使用しません。`EXIF:ModifyDate` しかない曖昧ケースは低信頼のため変更せず、通常モードでは `LOW_CONFIDENCE_CAPTURE_DATETIME` を記録します（一意対応時の ModifyDate 動作は不変）。
 
-GUI で詳細を保存するには `Save detailed report`（既定 OFF）を有効にし、既存の `Select...` で保存先を選びます。既定は CSV、JSONL も選べます。CLI は `--report PATH`（形式は `--report-format csv|jsonl` でも指定可能）です。dry-run でも明示指定した report とその親フォルダは作成できます。OUTPUT 内に保存する場合は OUTPUT も親フォルダとして作成されます。メディアと sidecar JSON は変更しません。
+GUI で詳細を保存するには `Save detailed report`（既定 OFF）を有効にし、既存の `Select...` で保存先を選びます。既定は CSV、JSONL も選べます。CLI は `--report PATH`（形式は `--report-format csv|jsonl` でも指定可能）です。CSV は既定で UTF-8 BOM 付きです。CLI の `--csv-no-bom` で BOM を省略できます。GUI の CSV は BOM 付きで保存されます。dry-run でも明示指定した report とその親フォルダは作成できます。OUTPUT 内に保存する場合は OUTPUT も親フォルダとして作成されます。メディアと sidecar JSON は変更しません。
 
 保存先は INPUT 内、保護対象 `sources/` 内、`--move-json` 退避先内、既存ディレクトリ・特殊ファイル、メディア拡張子・`.json` を拒否します。symlink 解決後にも確認します。OUTPUT 内は許可されます。既存 report は黙って上書きしません。CLI は `--overwrite-report`、または TTY での `[y/N]` 確認が必要です。非対話では未許可の既存 report を処理前に拒否します。GUI は Start 前の `Replace existing report?` で確認し、No なら処理しません。保存失敗は写真処理と分けて表示し、完了結果を保持して再処理しません（CLI 終了コード 4）。Cancel 後の report は処理済みの確定行だけを含むとログに表示します。
 

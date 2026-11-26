@@ -17,6 +17,8 @@ Google Takeout 原本は別途保存し、最初から原本へ `--in-place --ap
 
 このツールは JSON `creationTime` やファイル名を撮影日時に使わず、根拠がない timezone を推測しません。timezone が不明なときも JSON `photoTakenTime` の UTC instant を使って `mtime` だけ修復できる場合があります。
 
+ファイルシステムの `mtime` はファイルの更新時刻で、EXIF/XMP の撮影日時はファイル内のメタデータです。HEIC/HEIF や動画は、日時を復元できる場合も `mtime` のみを設定し、埋め込みメタデータは書き込みません。
+
 ## 2. インストール（macOS を主例に最初から）
 
 以下のコマンドはすべて**リポジトリのルートで実行**します。最初に移動してください。
@@ -153,10 +155,11 @@ python -m photo_date_restore INPUT (--output DIR | --in-place) [OPTIONS]
 
 - 入力の元データを変更しません。
 - `--apply` 時に、入力からの相対パスを保って修復済みメディアコピーを別フォルダへ作成します。
+- 日時を変更しないメディアをコピーする場合は、入力の `mtime` を引き継ぎます。apply 時の詳細レポートの `new_mtime` には、コピー先の実際の `mtime` を記録します。
 - dry-run では出力メディアを作成しません。OUTPUT は、指定した report の親ディレクトリとして必要な場合に限り作成されます。
 - sidecar JSON は copy mode の出力へコピーしません。
 
-元 Takeout を保護したい場合はこのモードを選びます。apply では conflict 等で修復しないメディアも、そのままコピーされる場合があります。既存出力が異なる場合は既定で `OUTPUT_EXISTS` となり、上書きしません。
+元 Takeout を保護したい場合はこのモードを選びます。apply では conflict 等で修復しないメディアも、そのままコピーされる場合があります。復元予定の日時と既存出力が異なる場合は、既定で `OUTPUT_EXISTS` となります。日時を変更しない処理で既存出力を保持する場合は、元の判定 status を維持し、既存出力の実際の mtime をレポートに記録します。
 
 主なオプションは次のとおりです。
 
@@ -263,7 +266,7 @@ python -m photo_date_restore \
 | `difference_seconds` | EXIF と JSON の差。`32400` は 9 時間 |
 | `planned_metadata_action` | 例: `WRITE`、`SKIP_TIMEZONE_REQUIRED`、`NONE` |
 | `planned_mtime_action` | `SET` なら apply 時に `mtime` を設定 |
-| `new_mtime` | apply 時に設定予定の UTC absolute instant |
+| `new_mtime` | dry-run では設定予定の UTC 絶対時刻。日時を変更しないコピーの apply 後は出力の実際の `mtime` |
 
 dry-run では `planned_*` 列と `new_mtime` を見ます。`--report` は `.csv` なら既定で UTF-8 BOM 付き CSV、`.jsonl` なら JSONL を出力します。
 
@@ -368,7 +371,7 @@ python -m photo_date_restore \
   --apply
 ```
 
-- 完全に成功したメディアの、一意に対応した sidecar だけを退避します。
+- 完全に成功したメディアの、一意に対応した sidecar だけを退避します。タイムゾーンが確定した HEIC/HEIF や動画では、対応する `mtime` の処理が成功した場合も対象になります。
 - conflict、`ERROR`、`AMBIGUOUS_JSON`、`JSON_TIME_MTIME_ONLY` 等は移動しません。
 - 退避先では INPUT からの相対パスを保持し、`_sidecar_index.csv` を作成します。
 - JSON は削除しません。退避後に元 INPUT を再走査すると sidecar がないため `NO_JSON` になります。
@@ -430,11 +433,11 @@ dry-run では正常です。実際に output を作成するには、report 確
 
 ## v1.2.0: 通常／strict モードと詳細レポート
 
-通常モードが新しい既定です。JSON 対応が曖昧なら常に停止した v1.1.0 から動作が変わります。CLI の `--strict-json-match`、GUI の `Don't change dates when the JSON match is not unique (strict)`（既定 OFF）で従来の停止動作を選べます。
+通常モードが新しい既定です。JSON 対応が曖昧なら常に停止した v1.1.0 から動作が変わります。CLI の `--strict-json-match`、GUI の `Don't change dates when the JSON match is not unique (strict)`（既定 OFF）で strict モードを選ぶと、JSON の対応が曖昧なファイルを `AMBIGUOUS_JSON` として報告し、埋め込みメタデータと `mtime` の日時修復をスキップします。
 
 | 状況 | 通常モード | strict モード |
 | --- | --- | --- |
-| JSON が一意 | v1.1.0 の動作を維持 | 同じ |
+| JSON が一意 | 一意対応時の通常の判定 | 同じ |
 | JSON なし | 変更なし（`NO_JSON`） | 同じ |
 | 曖昧な JSON ＋ EXIF 撮影日時 ＋ 明示 offset / GPS / 安全な siblings / `--timezone` | ファイル自身の根拠で mtime 設定。JSON 保持、注意を記録 | 変更なし、要確認 |
 | 曖昧な JSON ＋ EXIF、timezone 根拠なし | 変更なし、要確認（`TIMEZONE_UNRESOLVED`） | 変更なし |
@@ -444,9 +447,9 @@ dry-run では正常です。実際に output を作成するには、report 確
 
 撮影日時、timezone 根拠、JSON 対応は独立に判断します。曖昧な経路では埋め込み metadata を一切書かず、JSON を移動せず、他ファイルへの sibling 推定根拠にも使いません。`NO_JSON` の動作は両モードとも不変です。
 
-曖昧な経路の offset 優先順は `EXPLICIT` → `GPS` → `INFERRED` → `CLI`。明示 offset は `EXIF:DateTimeOriginal` に属する `OffsetTimeOriginal` だけを使います。EXPLICIT と GPS が矛盾すれば `EVIDENCE_CONFLICT` で停止します。一意に対応した siblings 3件以上の整合した根拠だけを推定に使います。`--timezone` は撮影日のローカル時刻で評価し、DST 重複・欠落時刻はそれぞれ `DST_AMBIGUOUS` / `DST_NONEXISTENT` で要確認です。より強い根拠で解決済みなら、その根拠を保持し CLI timezone との差を `TIMEZONE_ARG_DIFFERS` に記録します。端末の timezone は使用しません。`EXIF:ModifyDate` しかない曖昧ケースは低信頼のため変更せず、通常モードでは `LOW_CONFIDENCE_CAPTURE_DATETIME` を記録します（一意対応時の ModifyDate 動作は不変）。
+曖昧な経路の offset 優先順は `EXPLICIT` → `GPS` → `INFERRED` → `CLI`。明示 offset は `EXIF:DateTimeOriginal` に属する `OffsetTimeOriginal` だけを使います。EXPLICIT と GPS が矛盾すれば `EVIDENCE_CONFLICT` で停止します。一意に対応した siblings 3件以上の整合した根拠だけを推定に使います。`--timezone` は撮影日のローカル時刻で評価し、DST 重複・欠落時刻はそれぞれ `DST_AMBIGUOUS` / `DST_NONEXISTENT` で要確認です。より強い根拠で解決済みなら、その根拠を保持し、CLI timezone が異なる場合や DST のため解決できない場合は `TIMEZONE_ARG_DIFFERS` に記録します。端末の timezone は使用しません。`EXIF:ModifyDate` しかない曖昧ケースは低信頼のため変更せず、通常モードでは `LOW_CONFIDENCE_CAPTURE_DATETIME` を記録します（一意対応時の ModifyDate 動作は不変）。
 
-GUI で詳細を保存するには `Save detailed report`（既定 OFF）を有効にし、既存の `Select...` で保存先を選びます。既定は CSV、JSONL も選べます。CLI は `--report PATH`（形式は `--report-format csv|jsonl` でも指定可能）です。dry-run でも明示指定した report とその親フォルダは作成できます。OUTPUT 内に保存する場合は OUTPUT も親フォルダとして作成されます。メディアと sidecar JSON は変更しません。
+GUI で詳細を保存するには `Save detailed report`（既定 OFF）を有効にし、既存の `Select...` で保存先を選びます。既定は CSV、JSONL も選べます。CLI は `--report PATH`（形式は `--report-format csv|jsonl` でも指定可能）です。CSV は既定で UTF-8 BOM 付きです。CLI の `--csv-no-bom` で BOM を省略できます。GUI の CSV は BOM 付きで保存されます。dry-run でも明示指定した report とその親フォルダは作成できます。OUTPUT 内に保存する場合は OUTPUT も親フォルダとして作成されます。メディアと sidecar JSON は変更しません。
 
 保存先は INPUT 内、保護対象 `sources/` 内、`--move-json` 退避先内、既存ディレクトリ・特殊ファイル、メディア拡張子・`.json` を拒否します。symlink 解決後にも確認します。OUTPUT 内は許可されます。GUI では report の親ディレクトリが存在するか作成可能かも Start 前に確認します。CLI で親ディレクトリを作成できない場合は処理後の保存失敗として報告します。既存 report は黙って上書きしません。CLI は `--overwrite-report`、または TTY での `[y/N]` 確認が必要です。非対話では未許可の既存 report を処理前に拒否します。GUI は Start 前の `Replace existing report?` で確認し、No なら処理しません。保存失敗は写真処理と分けて表示し、完了結果を保持して再処理しません（CLI 終了コード 4）。Cancel 後の report は処理済みの確定行だけを含むとログに表示します。
 

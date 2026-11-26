@@ -1,6 +1,6 @@
 # Changelog
 
-## v1.2.0 (2026-11-10)
+## v1.2.0 (Unreleased)
 
 - 通常モードを既定化。JSON が曖昧でも信頼できる既存撮影日時と独立した timezone 根拠から mtime のみ設定。`--strict-json-match` / GUI strict checkbox で v1.1.0 の停止動作を選択可能。NO_JSON は不変。
 - 曖昧な JSON からの埋め込み metadata 書込み・JSON 移動・sibling 推定への寄与は禁止。低信頼 ModifyDate、強い根拠の矛盾、未解決 timezone、DST 重複・欠落時刻は要確認。
@@ -8,6 +8,11 @@
 - GUI の任意保存を Save detailed report（既定 OFF、CSV / JSONL）に整理。共有パス検証、既存 report の確認、`--overwrite-report` と TTY 確認、処理と分離した保存失敗通知。dry-run でも明示 report は保存し、Cancel は確定済み行のみ保存。
 - 互換性: 日時解決済みの曖昧ケースは終了 0（以前は 1）。argparse usage error は 2 → 3。report の事前検証・上書き未許可は 3、処理後の保存失敗は新設 4（写真処理結果を保持し再実行しない）。
 - 日英 README・利用／設計／リリース文書と AGENTS.md を更新。追加列と全終了コード 0/1/2/3/4 の対応は利用マニュアルに記載。
+
+### 修正
+
+- copy mode で日時を変更しないメディアのコピーに入力の mtime を保持し、詳細 report に出力の実際の mtime を記録する。
+- HEIC / 動画などの埋め込み metadata 書き込み非対応形式で、apply が失敗せず予定どおり mtime のみを復元するよう修正。
 
 ## v1.1.0 (2026-08-29)
 

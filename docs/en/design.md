@@ -26,7 +26,7 @@ The original design record is intentionally retained in the Japanese canonical d
 
 - Exactly one mode is required: `--output DIR` or `--in-place`.
 - Dry-run is the default; filesystem changes require `--apply`, except an explicitly requested report.
-- JPEG, TIFF, and PNG metadata writes are implemented. HEIC and video metadata writes are not.
+- JPEG, TIFF, and PNG support embedded metadata writes. HEIC/HEIF and video can be analyzed and receive an `mtime` update. Their embedded metadata stays untouched.
 - `creationTime` is read for audit purposes but never selected as capture time.
 - `--resume`, `--jobs`, `--json-fallback creation-time`, `--enable-heic`, `--enable-video`, `--add-offset`, `--edited-policy`, `--filename-date`, `albums.csv`, and explicit birth-time control are proposals, not current features.
 - Exact report columns are defined by `REPORT_COLUMNS` in `photo_date_restore/report.py`; exact status names are defined by `Status` in `photo_date_restore/models.py`.
@@ -201,7 +201,7 @@ Existing capture metadata is never overwritten in case A. `POSSIBLE_TZ` keeps th
 
 ## 7. Priority summary and `creationTime`
 
-For missing metadata with `photoTakenTime`, timezone evidence yields `JSON_TIME_USED` and writes local time plus offset; absent evidence yields `JSON_TIME_MTIME_ONLY`, `planned_metadata_action=SKIP_TIMEZONE_REQUIRED`, and `message=TIMEZONE_REQUIRED_FOR_METADATA`.
+For missing metadata with `photoTakenTime`, timezone evidence yields `JSON_TIME_USED` and restores `mtime`, with local capture time plus offset written on supported formats. Absent evidence yields `JSON_TIME_MTIME_ONLY`, `planned_metadata_action=SKIP_TIMEZONE_REQUIRED`, and `message=TIMEZONE_REQUIRED_FOR_METADATA`.
 
 `creationTime` was identical across each album and aligned with upload/album time. Using it would collapse many photos onto one misleading timestamp. It remains report-only. The historical `--json-fallback creation-time` proposal is retained only as future design and is not a current option.
 
@@ -551,7 +551,7 @@ The historical `--no-set-mtime` and `--force-birthtime` alternatives are not cur
 
 ### D.4 Copy sequence and output policy
 
-The original detailed sequence was: create the output directory, copy bytes without carrying source filesystem metadata, apply missing media metadata, set `mtime`, verify, and remove a failed output. The current implementation performs the same core copy/write/mtime ordering through `pipeline.py`.
+The original detailed sequence was: create the output directory, copy bytes without carrying source filesystem metadata, apply missing media metadata, set `mtime`, verify, and remove a failed output. The current pipeline copies the bytes, applies any planned metadata write, and sets `mtime`. A copy with no planned date change inherits the input `mtime`. On apply, the detailed report records the output copy's actual `mtime` in `new_mtime`.
 
 | Item | Policy |
 | --- | --- |
@@ -591,7 +591,7 @@ The source is removed only after exclusive destination creation, byte verificati
 
 ### D.6 Dry-run boundary
 
-Dry-run performs scanning, matching, metadata reads, decisions, comparisons, planning, and an explicitly requested audit report. It does not copy media, create output directories, write metadata, change `mtime`, or move JSON. The original no-op-applier architecture was a proposal; the current pipeline enforces the same external boundary without that class hierarchy.
+Dry-run performs scanning, matching, metadata reads, decisions, comparisons, planning, and an explicitly requested audit report. It leaves media and JSON untouched. If an explicitly requested report is inside OUTPUT, dry-run may create OUTPUT as its parent directory. The original no-op-applier architecture was a proposal; the current pipeline enforces the same external boundary without that class hierarchy.
 
 ## Appendix E. Detailed report and error record
 
@@ -748,11 +748,11 @@ Current v1.0 covers the safe core of phases 1–4 but does not imply completion 
 
 ## 2026-11-10 addendum: v1.2.0 normal/strict modes and detailed reports
 
-Normal mode is the new default. This changes v1.1.0, which always stopped date changes for ambiguous JSON matches. CLI `--strict-json-match` or GUI `Don't change dates when the JSON match is not unique (strict)` (default OFF) restores that stop behavior.
+Normal mode is the new default. This changes v1.1.0, which always stopped date changes for ambiguous JSON matches. CLI `--strict-json-match` or GUI `Don't change dates when the JSON match is not unique (strict)` (default OFF) enables strict mode, which reports ambiguous JSON matches as `AMBIGUOUS_JSON` and skips date restoration for both embedded metadata and `mtime`.
 
 | Situation | Normal | Strict |
 | --- | --- | --- |
-| Unique JSON | Unchanged v1.1.0 behavior | Same |
+| Unique JSON | Standard unique-match rules | Same |
 | No JSON | Unchanged, no date change (`NO_JSON`) | Same |
 | Ambiguous JSON + EXIF capture date + explicit offset / GPS / safe siblings / `--timezone` | Set mtime from file evidence; keep JSON and record a note | No change, needs review |
 | Ambiguous JSON + EXIF, no timezone evidence | No change, needs review (`TIMEZONE_UNRESOLVED`) | No change |
@@ -764,7 +764,7 @@ Capture datetime, timezone evidence, and JSON matching are judged separately. Th
 
 Offset priority in the ambiguous path is `EXPLICIT` → `GPS` → `INFERRED` → `CLI`. An explicit offset is used only for `EXIF:DateTimeOriginal` with its own `OffsetTimeOriginal`. Conflicting EXPLICIT and GPS evidence stops with `EVIDENCE_CONFLICT`. Sibling inference uses at least three consistent, uniquely matched witnesses. `--timezone` is evaluated at the capture wall-clock time: repeated/non-existent DST times need review with `DST_AMBIGUOUS` / `DST_NONEXISTENT`. When stronger evidence already resolves the instant, it is retained and a differing or DST-unresolved CLI timezone is recorded as `TIMEZONE_ARG_DIFFERS`. Machine timezone is never used. An ambiguous file with only fallback `EXIF:ModifyDate` remains unchanged as low confidence; normal mode reports `LOW_CONFIDENCE_CAPTURE_DATETIME`. Unique-match ModifyDate behavior is unchanged.
 
-To save details in the GUI, enable `Save detailed report` (default OFF) and choose a path with the existing `Select...` button. CSV is the default; JSONL remains selectable. CLI uses `--report PATH`, optionally `--report-format csv|jsonl`. A dry run can save an explicitly requested report and create its parent directories, including OUTPUT if the report is saved there. Media and sidecar JSON stay untouched.
+To save details in the GUI, enable `Save detailed report` (default OFF) and choose a path with the existing `Select...` button. CSV is the default; JSONL remains selectable. CLI uses `--report PATH`, optionally `--report-format csv|jsonl`. CSV defaults to UTF-8 with a BOM. The CLI's `--csv-no-bom` option omits it. The GUI saves CSV with a BOM. A dry run can save an explicitly requested report and create its parent directories, including OUTPUT if the report is saved there. Media and sidecar JSON stay untouched.
 
 Report paths inside INPUT, protected `sources/`, or the `--move-json` destination are rejected, as are existing directories/special files and media or `.json` extensions. Checks resolve symlinks. Paths inside OUTPUT are allowed. Existing reports are never silently overwritten: CLI needs `--overwrite-report` or a TTY `[y/N]` prompt; non-interactive unapproved replacement is rejected before processing. GUI asks `Replace existing report?` before Start; No cancels starting. Report-save failure is shown separately, retaining media results without rerunning processing (CLI exit 4). On Cancel, the log says the report contains only processed files with finalized rows.
 

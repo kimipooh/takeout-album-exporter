@@ -17,19 +17,20 @@ ditto -c -k --sequesterRsrc --keepParent \
 Extract it and confirm that the `.app` launches.
 
 ```bash
-mkdir -p /tmp/photo-date-restore-test
+verify_dir=$(mktemp -d "${TMPDIR:-/tmp}/photo-date-restore-test.XXXXXX")
 ditto -x -k \
   "release/Photo-Date-Restore-v1.2.0-macOS-Apple-Silicon.zip" \
-  /tmp/photo-date-restore-test
+  "$verify_dir"
 ```
 
-Check every level of the ZIP and the extracted tree for `.DS_Store`. Expect no output from the first and third commands. Review the `__MACOSX/` and `._*` entries listed by the second command.
+Check every level of the ZIP and the extracted tree. The first and third checks should return no `.DS_Store` or `._.DS_Store` entries. Review the `__MACOSX` and `._*` entries listed by the second and fourth checks.
 
 ```bash
 archive="release/Photo-Date-Restore-v1.2.0-macOS-Apple-Silicon.zip"
 zipinfo -1 "$archive" | grep -E '(^|/)(\._)?\.DS_Store$'
-zipinfo -1 "$archive" | grep -E '(^|/)(__MACOSX/|\._[^/]+)'
-find /tmp/photo-date-restore-test -name .DS_Store
+zipinfo -1 "$archive" | grep -E '(^|/)(__MACOSX(/|$)|\._[^/]+)'
+find "$verify_dir" \( -name .DS_Store -o -name ._.DS_Store \)
+find "$verify_dir" \( -name __MACOSX -o -name '._*' \)
 ```
 
 `ditto -c` has no exclude option. If you find `.DS_Store` or its `._.DS_Store` counterpart, delete the `.DS_Store` files from the generated `dist/Photo Date Restore.app`, recreate the ZIP, and check again with an empty extraction directory. Leave the source files intact.
