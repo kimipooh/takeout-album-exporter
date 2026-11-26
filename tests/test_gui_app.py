@@ -1,4 +1,6 @@
 """GUI event handling tests without constructing a Tk window."""
+import pytest
+
 import queue
 import sys
 import threading
@@ -191,3 +193,82 @@ def test_close_while_cancelling_keeps_worker_alive_until_idle():
     assert app.quit_when_idle is True
     assert app.root.destroyed is False
     assert app.status.value == "Cancelling... will quit after the current file finishes."
+
+
+def test_worker_report_failure_keeps_processing_summary(monkeypatch, tmp_path):
+    from photo_date_restore.gui.support import GuiSettings
+    app = _bare_app()
+    settings = GuiSettings(input_dir=str(tmp_path / "input"), output_dir=str(tmp_path / "out"),
+                           write_report=True, report_path=str(tmp_path / "r.csv"))
+    app.running_settings = settings
+    app.cancel_event = threading.Event()
+    rows = [{"status": "NO_CHANGE", "result": "NOT_NEEDED", "needs_review": "FALSE"}]
+    calls = []
+    monkeypatch.setattr(gui_app.pipeline, "run", lambda *a, **kw: calls.append(kw) or rows)
+    def fail(*a, **kw):
+        raise OSError("disk full")
+    monkeypatch.setattr(gui_app.report, "save_report", fail)
+    popups = []
+    monkeypatch.setattr(gui_app.messagebox, "showerror", lambda *a: popups.append(a), raising=False)
+    app._worker(settings, "exiftool", app.cancel_event)
+    app._drain_queue()
+    assert len(calls) == 1
+    assert app.status.value == "Processing completed."
+    assert "  not needed: 1" in app.logs
+    assert any("Media processing results above are unaffected." in line for line in app.logs)
+    assert not any("Report written:" in line for line in app.logs)
+    assert popups[0][0] == "Report was not saved"
+
+
+def test_cancelled_worker_saves_only_finalized_rows(monkeypatch, tmp_path):
+    from photo_date_restore.gui.support import GuiSettings
+    app = _bare_app()
+    settings = GuiSettings(input_dir=str(tmp_path / "input"), output_dir=str(tmp_path / "out"),
+                           write_report=True, report_path=str(tmp_path / "r.jsonl"), report_format="jsonl")
+    app.running_settings = settings
+    app.cancel_event = threading.Event()
+    app.cancel_event.set()
+    rows = [{"status": "NO_CHANGE"}]
+    monkeypatch.setattr(gui_app.pipeline, "run", lambda *a, **kw: rows)
+    app._worker(settings, "exiftool", app.cancel_event)
+    app._drain_queue()
+    import json
+    assert [json.loads(line) for line in (tmp_path / "r.jsonl").read_text().splitlines()] == rows
+    assert "The report contains only processed files (finalized results)." in app.logs
+    assert f"Report written: {settings.report_path}" in app.logs
+
+
+@pytest.mark.parametrize("choice", ["no", "yes", "invalid"])
+def test_start_report_preflight_before_worker(monkeypatch, tmp_path, choice):
+    from photo_date_restore.gui.support import GuiSettings
+    app = _bare_app()
+    root = tmp_path / "input"
+    root.mkdir()
+    path = root / "r.csv" if choice == "invalid" else tmp_path / "r.csv"
+    path.write_bytes(b"original")
+    settings = GuiSettings(input_dir=str(root), output_dir=str(tmp_path / "out"),
+                           write_report=True, report_path=str(path), strict_json_match=True)
+    app._settings = lambda: settings
+    app._clear_log = app.logs.clear
+    app.progress.start = lambda: None
+    app.cancel_event = None
+    prompts, errors, starts = [], [], []
+    def ask(*args):
+        assert not starts
+        prompts.append(args)
+        return choice == "yes"
+    monkeypatch.setattr(gui_app.messagebox, "askyesno", ask, raising=False)
+    monkeypatch.setattr(gui_app.messagebox, "showerror", lambda *a: errors.append(a), raising=False)
+    monkeypatch.setattr(gui_app.support, "locate_exiftool", lambda: "exiftool")
+    monkeypatch.setattr(gui_app.threading, "Thread", lambda **kw: SimpleNamespace(start=lambda: starts.append(kw)))
+    app._start()
+    assert len(starts) == int(choice == "yes")
+    assert bool(errors) == (choice == "invalid")
+    assert len(prompts) == int(choice != "invalid")
+    if errors:
+        assert errors[0][0] == "Invalid settings"
+    if starts:
+        assert settings.overwrite_report
+        assert "JSON match mode: strict" in app.logs
+    assert path.read_bytes() == b"original"
+    assert not (tmp_path / "out").exists()

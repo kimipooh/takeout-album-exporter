@@ -56,3 +56,19 @@ def format_offset(seconds: int) -> str:
     hh, rem = divmod(seconds, 3600)
     mm = rem // 60
     return f"{sign}{hh:02d}:{mm:02d}"
+
+
+def local_timezone_offset(local: datetime, name: str) -> tuple[Optional[int], str]:
+    """Resolve a wall clock without using an arbitrary DST fold or host zone."""
+    zone = ZoneInfo(validate_timezone_name(name))
+    offsets = set()
+    for fold in (0, 1):
+        aware = local.replace(tzinfo=zone, fold=fold)
+        back = aware.astimezone(timezone.utc).astimezone(zone)
+        if back.replace(tzinfo=None) == local.replace(tzinfo=None):
+            offsets.add(int(aware.utcoffset().total_seconds()))
+    if not offsets:
+        return None, "DST_NONEXISTENT"
+    if len(offsets) > 1:
+        return None, "DST_AMBIGUOUS"
+    return offsets.pop(), ""

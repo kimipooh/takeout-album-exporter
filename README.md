@@ -2,7 +2,7 @@
 
 Japanese: [README-ja.md](README-ja.md)
 
-Version 1.1.0 / MIT License / <https://github.com/kimipooh/takeout-album-exporter>
+Version 1.2.0 / MIT License / <https://github.com/kimipooh/takeout-album-exporter>
 
 This safety-oriented Python CLI restores and adjusts missing capture timestamps and filesystem `mtime` for photos and videos exported from Google Photos Takeout. It uses Google JSON metadata alongside existing EXIF/XMP metadata. An Apple Silicon build of `Photo Date Restore.app` provides the same workflow through a macOS GUI.
 
@@ -32,6 +32,33 @@ photo.jpg.supplemental-metadata.json
 ```
 
 The tool uniquely matches JSON in the same directory and does not overwrite a trustworthy existing capture time. When a JSON `photoTakenTime` is uniquely matched and timezone evidence is sufficient, it restores the capture time and writes `DateTimeOriginal` / `CreateDate` for JPEG/TIFF. If a JPEG/TIFF originally has no EXIF, ExifTool may create a new EXIF metadata block. When timezone cannot be determined, it does not guess or write capture metadata and repairs only `mtime`. It never uses JSON `creationTime` as capture time.
+
+
+## v1.2.0: normal/strict modes and detailed reports
+
+Normal mode is the new default. This changes v1.1.0, which always stopped date changes for ambiguous JSON matches. CLI `--strict-json-match` or GUI `Don't change dates when the JSON match is not unique (strict)` (default OFF) restores that stop behavior.
+
+| Situation | Normal | Strict |
+| --- | --- | --- |
+| Unique JSON | Unchanged v1.1.0 behavior | Same |
+| No JSON | Unchanged, no date change (`NO_JSON`) | Same |
+| Ambiguous JSON + EXIF capture date + explicit offset / GPS / safe siblings / `--timezone` | Set mtime from file evidence; keep JSON and record a note | No change, needs review |
+| Ambiguous JSON + EXIF, no timezone evidence | No change, needs review (`TIMEZONE_UNRESOLVED`) | No change |
+| Ambiguous JSON + EXIF, conflicting strong evidence or DST-repeated local time | No change, needs review | No change |
+| Ambiguous JSON + EXIF + evidence, candidate JSON time differs | Set mtime from file evidence; note `CANDIDATE_JSON_MISMATCH` | No change |
+| Ambiguous JSON, no EXIF or other capture date | No change; JSON alone is never used | Same |
+
+Capture datetime, timezone evidence, and JSON matching are judged separately. The ambiguous path never writes embedded metadata, never moves JSON, and never contributes sibling-inference evidence. `NO_JSON` behavior is unchanged in both modes.
+
+Offset priority in the ambiguous path is `EXPLICIT` → `GPS` → `INFERRED` → `CLI`. An explicit offset is used only for `EXIF:DateTimeOriginal` with its own `OffsetTimeOriginal`. Conflicting EXPLICIT and GPS evidence stops with `EVIDENCE_CONFLICT`. Sibling inference uses at least three consistent, uniquely matched witnesses. `--timezone` is evaluated at the capture wall-clock time: repeated/non-existent DST times need review with `DST_AMBIGUOUS` / `DST_NONEXISTENT`. When stronger evidence already resolves the instant, it is retained and a differing or DST-unresolved CLI timezone is recorded as `TIMEZONE_ARG_DIFFERS`. Machine timezone is never used. An ambiguous file with only fallback `EXIF:ModifyDate` remains unchanged as low confidence; normal mode reports `LOW_CONFIDENCE_CAPTURE_DATETIME`. Unique-match ModifyDate behavior is unchanged.
+
+To save details in the GUI, enable `Save detailed report` (default OFF) and choose a path with the existing `Select...` button. CSV is the default; JSONL remains selectable. CLI uses `--report PATH`, optionally `--report-format csv|jsonl`. A dry run can save an explicitly requested report and create its parent directories, including OUTPUT if the report is saved there. Media and sidecar JSON stay untouched.
+
+Report paths inside INPUT, protected `sources/`, or the `--move-json` destination are rejected, as are existing directories/special files and media or `.json` extensions. Checks resolve symlinks. Paths inside OUTPUT are allowed. Existing reports are never silently overwritten: CLI needs `--overwrite-report` or a TTY `[y/N]` prompt; non-interactive unapproved replacement is rejected before processing. GUI asks `Replace existing report?` before Start; No cancels starting. Report-save failure is shown separately, retaining media results without rerunning processing (CLI exit 4). On Cancel, the log says the report contains only processed files with finalized rows.
+
+CLI keeps its existing first line and per-status lines, then adds `results:` counts (changed / planned / not needed / unchanged / error, needs review), plus `notes:` when present. `-v` adds an indented explanation/code line for rows with review reasons or notes. GUI puts result counts, review counts, and a short explanation first using the same shared summary. An unconfirmed JSON-match note is separate from successful date processing.
+
+See the [usage guide](docs/en/usage.md#compatibility-appended-columns-and-exit-codes) for appended columns, status-to-result/review mappings, exit codes 0/1/2/3/4, and compatibility changes.
 
 ## Features
 
@@ -90,7 +117,7 @@ python -m pip install -e .
 python -m photo_date_restore \
   "/path/to/Google Photos/Album" \
   --output "./output" \
-  --report "./report.csv"
+  --report "./report-dry-run.csv"
 ```
 
 No photos are copied and no EXIF or `mtime` changes are made. Review the report.
@@ -103,7 +130,7 @@ After reviewing the dry-run report, add `--apply`.
 python -m photo_date_restore \
   "/path/to/Google Photos/Album" \
   --output "./output" \
-  --report "./report.csv" \
+  --report "./report-apply.csv" \
   --apply
 ```
 

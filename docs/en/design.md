@@ -4,7 +4,7 @@
 
 - Document type: design and maintenance specification; English translation
 - Repository: `takeout-album-exporter`
-- State: v1.0 implemented
+- State: v1.2.0; base design v1.0 with the 2026-11-10 addendum taking precedence
 - Encoding: UTF-8 without a BOM
 - Real-data investigation: 2026-08-27
 - Investigation environment: macOS (Darwin 25.6.0, APFS), ExifTool 13.55, Python 3.9.6, ffmpeg available
@@ -15,6 +15,7 @@ The Japanese document is canonical. This translation preserves its design decisi
 
 | Date | Change |
 | --- | --- |
+| 2026-11-10 | v1.2.0: normal/strict modes, shared results and detailed-report addendum |
 | 2026-08-27 | Initial design, including real-data investigation |
 | 2026-08-27 addendum | Removed system-local timezone as a default; excluded `creationTime` fallback from v1.0; introduced format-independent `write_media_datetime()`; split timezone-match status by evidence |
 | 2026-08-27 documentation reorganization | Checked against v1.0 implementation, CLI, and 81 tests; established Japanese canonical documentation and separated usage from design |
@@ -24,7 +25,7 @@ The Japanese document is canonical. This translation preserves its design decisi
 The original design record is intentionally retained in the Japanese canonical document. The completed implementation has a smaller CLI and a less fragmented module layout than some original proposals. Current commands are defined by `photo-date-restore --help` and [usage.md](usage.md).
 
 - Exactly one mode is required: `--output DIR` or `--in-place`.
-- Dry-run is the default; filesystem changes require `--apply`.
+- Dry-run is the default; filesystem changes require `--apply`, except an explicitly requested report.
 - JPEG, TIFF, and PNG metadata writes are implemented. HEIC and video metadata writes are not.
 - `creationTime` is read for audit purposes but never selected as capture time.
 - `--resume`, `--jobs`, `--json-fallback creation-time`, `--enable-heic`, `--enable-video`, `--add-offset`, `--edited-policy`, `--filename-date`, `albums.csv`, and explicit birth-time control are proposals, not current features.
@@ -140,7 +141,7 @@ A media sidecar commonly contains `title`, `photoTakenTime`, `creationTime`, opt
 
 ### 5.1 Principle
 
-Never assign the first filename-derived guess. Build a reverse index from JSON, score evidence, enforce one JSON per media and one media per JSON, and return `AMBIGUOUS_JSON` without repair if the best result is not unique.
+Never assign the first filename-derived guess. Build a reverse index from JSON, score evidence, enforce one JSON per media and one media per JSON, and leave non-unique matches unassigned. The 2026-11-10 addendum defines normal/strict date handling.
 
 ### 5.2 Classification and normalization
 
@@ -317,7 +318,7 @@ status, old_mtime, new_mtime, error, message
 
 `TIMEZONE_REQUIRED_FOR_METADATA` belongs to `message`; `SKIP_DESTINATION_EXISTS` belongs to `planned_json_action`. They are not statuses.
 
-Console output summarizes counts. Exit codes are 0 for normal results, 1 for conflict/ambiguity/`NO_DATE`, 2 for error/verification failure, and 3 for fatal argument/environment/input errors or cancellation.
+Console output summarizes counts. Exit codes are 0 for normal results, 1 for conflict/ambiguity/`NO_DATE`, 2 for error/verification failure, 3 for fatal argument/environment/input errors (including report preflight), and 4 for report save failure after processing. See the addendum for compatibility changes.
 
 ## 16. Error handling
 
@@ -744,3 +745,66 @@ The historical phases were:
 5. HEIC/video/Live Photo and parallel expansion after real samples.
 
 Current v1.0 covers the safe core of phases 1–4 but does not imply completion of every option listed in the historical plan.
+
+## 2026-11-10 addendum: v1.2.0 normal/strict modes and detailed reports
+
+Normal mode is the new default. This changes v1.1.0, which always stopped date changes for ambiguous JSON matches. CLI `--strict-json-match` or GUI `Don't change dates when the JSON match is not unique (strict)` (default OFF) restores that stop behavior.
+
+| Situation | Normal | Strict |
+| --- | --- | --- |
+| Unique JSON | Unchanged v1.1.0 behavior | Same |
+| No JSON | Unchanged, no date change (`NO_JSON`) | Same |
+| Ambiguous JSON + EXIF capture date + explicit offset / GPS / safe siblings / `--timezone` | Set mtime from file evidence; keep JSON and record a note | No change, needs review |
+| Ambiguous JSON + EXIF, no timezone evidence | No change, needs review (`TIMEZONE_UNRESOLVED`) | No change |
+| Ambiguous JSON + EXIF, conflicting strong evidence or DST-repeated local time | No change, needs review | No change |
+| Ambiguous JSON + EXIF + evidence, candidate JSON time differs | Set mtime from file evidence; note `CANDIDATE_JSON_MISMATCH` | No change |
+| Ambiguous JSON, no EXIF or other capture date | No change; JSON alone is never used | Same |
+
+Capture datetime, timezone evidence, and JSON matching are judged separately. The ambiguous path never writes embedded metadata, never moves JSON, and never contributes sibling-inference evidence. `NO_JSON` behavior is unchanged in both modes.
+
+Offset priority in the ambiguous path is `EXPLICIT` → `GPS` → `INFERRED` → `CLI`. An explicit offset is used only for `EXIF:DateTimeOriginal` with its own `OffsetTimeOriginal`. Conflicting EXPLICIT and GPS evidence stops with `EVIDENCE_CONFLICT`. Sibling inference uses at least three consistent, uniquely matched witnesses. `--timezone` is evaluated at the capture wall-clock time: repeated/non-existent DST times need review with `DST_AMBIGUOUS` / `DST_NONEXISTENT`. When stronger evidence already resolves the instant, it is retained and a differing or DST-unresolved CLI timezone is recorded as `TIMEZONE_ARG_DIFFERS`. Machine timezone is never used. An ambiguous file with only fallback `EXIF:ModifyDate` remains unchanged as low confidence; normal mode reports `LOW_CONFIDENCE_CAPTURE_DATETIME`. Unique-match ModifyDate behavior is unchanged.
+
+To save details in the GUI, enable `Save detailed report` (default OFF) and choose a path with the existing `Select...` button. CSV is the default; JSONL remains selectable. CLI uses `--report PATH`, optionally `--report-format csv|jsonl`. A dry run can save an explicitly requested report and create its parent directories, including OUTPUT if the report is saved there. Media and sidecar JSON stay untouched.
+
+Report paths inside INPUT, protected `sources/`, or the `--move-json` destination are rejected, as are existing directories/special files and media or `.json` extensions. Checks resolve symlinks. Paths inside OUTPUT are allowed. Existing reports are never silently overwritten: CLI needs `--overwrite-report` or a TTY `[y/N]` prompt; non-interactive unapproved replacement is rejected before processing. GUI asks `Replace existing report?` before Start; No cancels starting. Report-save failure is shown separately, retaining media results without rerunning processing (CLI exit 4). On Cancel, the log says the report contains only processed files with finalized rows.
+
+CLI keeps its existing first line and per-status lines, then adds `results:` counts (changed / planned / not needed / unchanged / error, needs review), plus `notes:` when present. `-v` adds an indented explanation/code line for rows with review reasons or notes. GUI puts result counts, review counts, and a short explanation first using the same shared summary. An unconfirmed JSON-match note is separate from successful date processing.
+
+### Compatibility, appended columns, and exit codes
+
+The new status is `EXIF_TZ_RESOLVED_AMBIGUOUS_JSON`. All existing statuses and existing columns retain their order and meaning. Legacy `json_candidates` keeps its candidate/claim count, `json_photo_taken_time` contains only the uniquely matched JSON time (never an ambiguous candidate), and `new_mtime` still contains a planned value in dry-run. New columns are appended:
+
+| New columns | Values / meaning |
+| --- | --- |
+| `run_id`, `run_started_at`, `app_version`, `run_mode`, `json_match_mode`, `timezone_arg` | Run ID, UTC start time (Z), version, `DRY_RUN` / `APPLY`, `NORMAL` / `STRICT`, timezone argument |
+| `result`, `needs_review`, `review_reason`, `notes`, `explanation` | Result category, `TRUE` / `FALSE`, review code, `;`-joined note codes, English explanation |
+| `json_match_state` | `UNIQUE` / `SHARED` / `MULTIPLE_CANDIDATES` / `NONE` / `PARSE_ERROR` |
+| `json_candidate_count`, `json_candidate_files`, `json_shared_media_count` | Distinct JSON count, `;`-joined candidate names, sharing media count (one JSON shared by three media is 1 / 3) |
+| `candidate_json_compared`, `candidate_json_photo_taken_time`, `candidate_json_difference_seconds` | Informational comparison when there is one ambiguous candidate; never an adopted time source |
+| `datetime_consistency` | `MATCH` / `MATCH_WITH_OFFSET` / `OFFSET_POSSIBLE` / `MISMATCH` / `NOT_COMPARABLE` |
+| `capture_datetime_utc`, `capture_datetime_basis` | Resolved instant and basis, e.g. `EXIF:DateTimeOriginal+EXPLICIT` or `JSON:photoTakenTime`; blank if unresolved |
+| `mtime_basis` | `FILE_EVIDENCE` / `JSON_PHOTO_TAKEN_TIME` / `NONE` |
+| `planned_mtime`, `applied_mtime` | Planned value and actual applied value (actual is blank in dry-run) |
+| `mtime_result`, `metadata_result`, `json_move_result` | `PLANNED` / `DONE` / `NOT_NEEDED` / `NONE` / `SKIPPED` / `FAILED` |
+
+Review codes are `STRICT_JSON_MATCH` / `NO_CAPTURE_DATETIME` / `LOW_CONFIDENCE_CAPTURE_DATETIME` / `TIMEZONE_UNRESOLVED` / `EVIDENCE_CONFLICT` / `DST_AMBIGUOUS` / `DST_NONEXISTENT` / `JSON_EXIF_CONFLICT` / `NO_DATE`. Note codes are `JSON_MATCH_UNCONFIRMED` / `CANDIDATE_JSON_MISMATCH` / `TIMEZONE_ARG_DIFFERS` / `GPS_NOT_TZ_SHAPED`. With one candidate and unresolved timezone, a timezone-shaped clock difference only reports `OFFSET_POSSIBLE`; it permits no date change. Multiple candidates are not compared.
+
+| Status / operation outcome | `result` | `needs_review` |
+| --- | --- | --- |
+| `ERROR`, `VERIFY_FAILED` | `ERROR` | `FALSE` |
+| `AMBIGUOUS_JSON`, `EXIF_JSON_CONFLICT`, `NO_DATE` | `UNCHANGED` | `TRUE` |
+| `NO_CHANGE`, `OK_EXIF` (no operation) | `NOT_NEEDED` | `FALSE` |
+| `NO_JSON`, `OUTPUT_EXISTS`, `UNSUPPORTED`, `SKIPPED` (no operation) | `UNCHANGED` | `FALSE` |
+| `EXIF_TZ_RESOLVED_AMBIGUOUS_JSON`, `EXIF_JSON_MATCH`, `EXIF_JSON_MATCH_TZ_EXPLICIT`, `EXIF_JSON_MATCH_TZ_GPS`, `EXIF_JSON_MATCH_TZ_INFERRED`, `EXIF_JSON_POSSIBLE_TZ`, `JSON_TIME_USED`, `JSON_TIME_MTIME_ONLY` | Any `DONE` → `CHANGED`; otherwise any `PLANNED` → `PLANNED`; otherwise `UNCHANGED` | `FALSE` |
+
+Result depends on operations as well as status. Errors take priority, then `DONE`, `PLANNED`, not needed, unchanged. For example, `OK_EXIF` with a completed/planned JSON archive is `CHANGED` / `PLANNED`. An already correct rerun returns `NO_CHANGE` / `NOT_NEEDED` without unnecessary ExifTool writes.
+
+| CLI exit code | Meaning |
+| --- | --- |
+| 0 | Normal completion, including ambiguous-but-resolved normal-mode results (previously 1) |
+| 1 | Review needed: `AMBIGUOUS_JSON` / `EXIF_JSON_CONFLICT` / `NO_DATE` |
+| 2 | `ERROR` / `VERIFY_FAILED` |
+| 3 | Invalid arguments or fatal pre-run error, including report path / unapproved overwrite; argparse usage errors change from 2 to 3 |
+| 4 | Report save failed after processing; media summary remains available and processing is not repeated |
+
+Priority is report failure 4, media error 2, review 1, then 0. Report preflight errors return 3 before processing.

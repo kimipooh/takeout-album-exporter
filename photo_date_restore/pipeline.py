@@ -11,7 +11,7 @@ import os
 import shutil
 import tempfile
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Callable, Dict, List, Optional
 
@@ -19,7 +19,7 @@ from . import exiftool_client as et
 from . import fsdates
 from . import jsonmeta
 from . import metaread
-from .decide import decide
+from .decide import decide, decide_ambiguous
 from .mediawrite import SUPPORTED_WRITE_TYPES, write_media_datetime
 from .models import Decision, JsonMatchTier, SidecarInfo, Status, TzSource
 from .sidecar import make_candidate, match_all
@@ -56,6 +56,7 @@ class Options:
     conflict_seconds: int = 60
     tz_tolerance: int = 90
     move_json: Optional[Path] = None
+    strict_json_match: bool = False
 
 
 def _is_ignored(name: str) -> bool:
@@ -118,6 +119,12 @@ def run(opts: Options, progress: Optional[ProgressCallback] = None,
     boundary and returns the rows finalized so far without raising an exception.
     """
     _validate_options(opts)
+    from uuid import uuid4
+    from . import __version__
+
+    run_info = dict(run_id=str(uuid4()), run_started_at=datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
+                    app_version=__version__, run_mode="APPLY" if opts.apply else "DRY_RUN",
+                    json_match_mode="STRICT" if opts.strict_json_match else "NORMAL", timezone_arg=opts.timezone or "")
     rows: List[dict] = []
     directories = discover_directories(opts.input)
     total = len(directories)
@@ -125,6 +132,8 @@ def run(opts: Options, progress: Optional[ProgressCallback] = None,
 
     def _on_row(row: dict) -> None:
         nonlocal file_index
+        if "result" in row:
+            row.update(run_info)
         file_index += 1
         _notify_file_progress(file_progress, file_index, row)
 
@@ -141,7 +150,11 @@ def run(opts: Options, progress: Optional[ProgressCallback] = None,
             kwargs["metadata_progress"] = metadata_progress
         if analysis_progress is not None:
             kwargs["analysis_progress"] = analysis_progress
-        rows.extend(process_directory(directory, opts, **kwargs))
+        directory_rows = process_directory(directory, opts, **kwargs)
+        for row in directory_rows:
+            if "result" in row:
+                row.update(run_info)
+        rows.extend(directory_rows)
         _notify_progress(progress, index, total, directory)
     return rows
 
@@ -283,6 +296,7 @@ def process_directory(
             tags=tags,
             outcome=outcome,
             sidecar=sidecar,
+            candidate_sidecars=[sidecars[ref] for ref in outcome.candidate_refs],
             existing=metaread.extract_existing_candidate(tags),
             gps_utc=metaread.extract_gps_datetime(tags),
             explicit_offset=metaread.extract_explicit_offset_seconds(tags),
@@ -308,6 +322,7 @@ def process_directory(
         if cancel_event is not None and cancel_event.is_set():
             break
         row = _build_row(dir_path, opts, ctx, final.get(name))
+        _complete_result_fields(row, ctx, final.get(name), opts)
         rows.append(row)
         if on_row is not None:
             on_row(row)
@@ -337,7 +352,7 @@ def _decide_all(
         elif outcome.tier == JsonMatchTier.NONE:
             result[name] = None
         elif outcome.sidecar_ref is None:
-            result[name] = None  # AMBIGUOUS_JSON, handled in _build_row
+            result[name] = None  # Never let ambiguous media become sibling witnesses.
         else:
             result[name] = decide(
                 ctx["existing"], ctx["sidecar"],
@@ -379,8 +394,17 @@ def _redecide_with_siblings(
     for name, d in pass1.items():
         if cancel_event is not None and cancel_event.is_set():
             return None
-        if d is not None and d.status in (Status.EXIF_JSON_POSSIBLE_TZ, Status.JSON_TIME_MTIME_ONLY):
-            ctx = ctx_by_name[name]
+        ctx = ctx_by_name[name]
+        if not ctx["sidecar_errors"] and ctx["outcome"].candidate_refs and ctx["outcome"].sidecar_ref is None:
+            final[name] = decide_ambiguous(
+                ctx["existing"], ctx["candidate_sidecars"],
+                gps_utc=ctx["gps_utc"], explicit_offset_seconds=ctx["explicit_offset"],
+                sibling_offset_seconds=sibling_offset if not opts.strict_json_match else None,
+                sibling_count=sibling_count if not opts.strict_json_match else 0,
+                timezone_name=opts.timezone, strict=opts.strict_json_match,
+                conflict_seconds=opts.conflict_seconds, tz_tolerance=opts.tz_tolerance,
+            )
+        elif d is not None and d.status in (Status.EXIF_JSON_POSSIBLE_TZ, Status.JSON_TIME_MTIME_ONLY):
             final[name] = decide(
                 ctx["existing"], ctx["sidecar"],
                 gps_utc=ctx["gps_utc"], explicit_offset_seconds=ctx["explicit_offset"],
@@ -452,13 +476,6 @@ def _build_row(dir_path: Path, opts: Options, ctx: dict, decision: Optional[Deci
         _finalize_no_action(row, path, opts)
         _handle_json_move(row, sidecar, opts)
         return row
-    if outcome.sidecar_ref is None:
-        row["status"] = Status.AMBIGUOUS_JSON.value
-        row["message"] = f"{outcome.candidate_count} 件の JSON 候補が同点でした"
-        _finalize_no_action(row, path, opts)
-        _handle_json_move(row, sidecar, opts)
-        return row
-
     assert decision is not None
     row["difference_seconds"] = decision.difference_seconds if decision.difference_seconds is not None else ""
     row["implied_offset_seconds"] = decision.implied_offset_seconds if decision.implied_offset_seconds is not None else ""
@@ -473,8 +490,10 @@ def _build_row(dir_path: Path, opts: Options, ctx: dict, decision: Optional[Deci
     row["planned_mtime_action"] = decision.planned_mtime_action
     row["status"] = decision.status.value
     row["message"] = decision.message
+    if outcome.sidecar_ref is None:
+        row["message"] = f"{outcome.candidate_count} 件の JSON 候補が同点でした"
 
-    if decision.status in (Status.NO_DATE, Status.EXIF_JSON_CONFLICT):
+    if decision.status in (Status.NO_DATE, Status.EXIF_JSON_CONFLICT, Status.AMBIGUOUS_JSON):
         _finalize_no_action(row, path, opts)
         _handle_json_move(row, sidecar, opts)
         return row
@@ -483,7 +502,13 @@ def _build_row(dir_path: Path, opts: Options, ctx: dict, decision: Optional[Deci
         row["planned_metadata_action"] = "SKIP_TIMEZONE_REQUIRED"  # reuse: skip, format unsupported
         row["message"] = (row["message"] + "; " if row["message"] else "") + f"UNSUPPORTED_FORMAT_FOR_METADATA({file_type})"
 
-    _apply(row, path, decision, file_type, opts)
+    try:
+        _apply(row, path, decision, file_type, opts)
+    except OSError as exc:
+        row["status"] = Status.ERROR.value
+        row["error"] = str(exc)
+        if row.get("metadata_result") == "FAILED":
+            et.restore_original(path if opts.in_place else _dest_path(row, opts))
     _handle_json_move(row, sidecar, opts)
     return row
 
@@ -717,6 +742,7 @@ def _apply(row: dict, source_path: Path, decision: Decision, file_type: str, opt
         return
 
     if decision.planned_metadata_action == "WRITE" and decision.selected_datetime is not None:
+        row["metadata_result"] = "FAILED"
         outcome = write_media_datetime(
             file_type, target, decision.selected_datetime, decision.timezone_offset_seconds,
             exiftool_path=opts.exiftool_path,
@@ -724,12 +750,116 @@ def _apply(row: dict, source_path: Path, decision: Decision, file_type: str, opt
         if not outcome.success or not outcome.verified:
             et.restore_original(target)
             row["status"] = Status.VERIFY_FAILED.value
+            row["metadata_result"] = "FAILED"
             row["error"] = outcome.error
             return
         et.discard_original_backup(target)
+        row["metadata_result"] = "DONE"
 
     if decision.planned_mtime_action == "SET" and decision.mtime_datetime is not None:
+        row["mtime_result"] = "FAILED"
         fsdates.set_mtime(target, decision.mtime_datetime)
+        row["mtime_result"] = "DONE"
+        row["applied_mtime"] = fsdates.get_mtime(target).isoformat()
         row["new_mtime"] = decision.mtime_datetime.isoformat()
     else:
         row["new_mtime"] = row["old_mtime"]
+
+
+def _complete_result_fields(row: dict, ctx: dict, decision: Optional[Decision], opts: Options) -> None:
+    """Finalize frontend-independent evidence and actual per-operation results."""
+    outcome = ctx["outcome"]
+    refs = list(dict.fromkeys(outcome.candidate_refs))
+    state = ("PARSE_ERROR" if ctx["sidecar_errors"] else "NONE" if not refs else
+             "UNIQUE" if outcome.sidecar_ref is not None else "SHARED" if len(refs) == 1 else "MULTIPLE_CANDIDATES")
+    row.update(json_match_state=state, json_candidate_count=len(refs),
+               json_candidate_files=";".join(Path(ref).name for ref in refs),
+               json_shared_media_count=outcome.shared_media_count)
+    if state == "PARSE_ERROR":
+        row["json_candidate_count"] += len(ctx["sidecar_errors"])
+        row["json_candidate_files"] = ";".join(filter(None, [row["json_candidate_files"],
+                                                   ";".join(name for name, _ in ctx["sidecar_errors"])]))
+    status = row["status"]
+    review = status in {"AMBIGUOUS_JSON", "EXIF_JSON_CONFLICT", "NO_DATE"}
+    row["needs_review"] = "TRUE" if review else "FALSE"
+    row["review_reason"] = decision.review_reason if decision else ""
+    if status == "EXIF_JSON_CONFLICT":
+        row["review_reason"] = "JSON_EXIF_CONFLICT"
+    elif status == "NO_DATE":
+        row["review_reason"] = "NO_DATE"
+    row["notes"] = decision.notes if decision else ""
+    row["datetime_consistency"] = decision.datetime_consistency if decision else "NOT_COMPARABLE"
+    row["capture_datetime_utc"] = ""
+    row["capture_datetime_basis"] = ""
+    row["mtime_basis"] = "NONE"
+    row["planned_mtime"] = ""
+    row.setdefault("applied_mtime", "")
+    for key in ("candidate_json_compared", "candidate_json_photo_taken_time", "candidate_json_difference_seconds"):
+        value = getattr(decision, key) if decision else None
+        row[key] = value.isoformat() if isinstance(value, datetime) else value if value is not None else ""
+    if decision:
+        if state == "UNIQUE":
+            ds = decision.status.value
+            row["datetime_consistency"] = (
+                "MATCH" if ds == "EXIF_JSON_MATCH" else "MATCH_WITH_OFFSET" if ds.startswith("EXIF_JSON_MATCH_TZ_") else
+                "OFFSET_POSSIBLE" if ds == "EXIF_JSON_POSSIBLE_TZ" else "MISMATCH" if ds == "EXIF_JSON_CONFLICT" else "NOT_COMPARABLE")
+        instant = decision.capture_datetime_utc
+        basis = decision.capture_datetime_basis
+        if state == "UNIQUE":
+            if ctx["existing"] is not None and decision.timezone_offset_seconds is not None:
+                instant = (ctx["existing"].value - timedelta(seconds=decision.timezone_offset_seconds)).replace(tzinfo=timezone.utc)
+                basis = f"{ctx['existing'].source_tag}+{decision.timezone_source.value}"
+            elif decision.status != Status.EXIF_JSON_POSSIBLE_TZ:
+                instant = decision.mtime_datetime
+                basis = "JSON:photoTakenTime" if instant is not None else ""
+        if instant is not None:
+            row["capture_datetime_utc"] = instant.astimezone(timezone.utc).isoformat()
+            row["capture_datetime_basis"] = basis
+        if decision.planned_mtime_action == "SET" and decision.mtime_datetime:
+            row["planned_mtime"] = decision.mtime_datetime.isoformat()
+            row["mtime_basis"] = "FILE_EVIDENCE" if state in {"SHARED", "MULTIPLE_CANDIDATES"} else "JSON_PHOTO_TAKEN_TIME"
+    error = status in {"ERROR", "VERIFY_FAILED"}
+    no_change = status == "NO_CHANGE"
+    blocked = review or status in {"NO_JSON", "OUTPUT_EXISTS", "UNSUPPORTED", "SKIPPED"} or error
+    for field, action in (("mtime_result", row["planned_mtime_action"]), ("metadata_result", row["planned_metadata_action"])):
+        row.setdefault(field, "NOT_NEEDED" if no_change and action in {"SET", "WRITE"} else
+                       "SKIPPED" if action.startswith("SKIP") or blocked and action in {"SET", "WRITE"} else
+                       "PLANNED" if action in {"SET", "WRITE"} and not opts.apply else "NONE")
+    ja = row["planned_json_action"]
+    row["json_move_result"] = ("DONE" if ja == "MOVED" else "PLANNED" if ja == "MOVE" else
+                               "FAILED" if ja == "ERROR" else "SKIPPED" if ja.startswith("SKIP") else "NONE")
+    operations = [row[k] for k in ("mtime_result", "metadata_result", "json_move_result")]
+    row["result"] = ("ERROR" if error else "CHANGED" if "DONE" in operations else
+                     "PLANNED" if "PLANNED" in operations else "NOT_NEEDED" if no_change or status == "OK_EXIF" else "UNCHANGED")
+    from .report import describe_status
+
+    row["explanation"] = describe_status(status) + "."
+    if state in {"SHARED", "MULTIPLE_CANDIDATES"}:
+        if row["capture_datetime_basis"]:
+            verb = ("Would update the file date" if row["mtime_result"] == "PLANNED" else
+                    "Updated the file date" if row["mtime_result"] == "DONE" else
+                    "Resolved the capture instant")
+            evidence = {
+                "EXPLICIT": "the file's explicit time zone",
+                "GPS": "the file's GPS time",
+                "INFERRED": "time zone evidence from uniquely matched siblings",
+                "CLI": "the requested time zone",
+            }.get(row["timezone_source"], row["timezone_source"])
+            row["explanation"] = f"{verb} from the existing capture date and {evidence}."
+        if row["review_reason"]:
+            row["explanation"] += " " + {
+                "STRICT_JSON_MATCH": "Strict JSON matching prevents date changes.",
+                "LOW_CONFIDENCE_CAPTURE_DATETIME": "Only a low-confidence modify date is available; it is not used without a unique JSON match.",
+                "NO_CAPTURE_DATETIME": "No existing capture date is available.",
+                "TIMEZONE_UNRESOLVED": "A time zone is needed to resolve the existing capture date.",
+                "EVIDENCE_CONFLICT": "The file's explicit offset and GPS evidence disagree.",
+                "DST_AMBIGUOUS": "The local time occurs twice during the DST transition.",
+                "DST_NONEXISTENT": "The local time does not exist during the DST transition.",
+            }.get(row["review_reason"], row["review_reason"])
+        if (ctx["existing"] is not None and ctx["existing"].source_tag in metaread.FALLBACK_TAGS
+                and row["review_reason"] == "STRICT_JSON_MATCH"):
+            row["explanation"] += " Only a low-confidence modify date is available; it is not used without a unique JSON match."
+        row["explanation"] += (f" The JSON is shared by {outcome.shared_media_count} files; its match remains unconfirmed."
+                               if state == "SHARED" else " Several candidate JSON files remain unconfirmed.")
+    if "CANDIDATE_JSON_MISMATCH" in row["notes"].split(";"):
+        row["explanation"] += " The candidate JSON time differs; it was not used as the time source."

@@ -11,7 +11,7 @@ This document is for maintainers. End users should use [usage.md](usage.md).
 ```bash
 ditto -c -k --sequesterRsrc --keepParent \
   "dist/Photo Date Restore.app" \
-  "release/Photo-Date-Restore-v1.1.0-macOS-Apple-Silicon.zip"
+  "release/Photo-Date-Restore-v1.2.0-macOS-Apple-Silicon.zip"
 ```
 
 Extract it and confirm that the `.app` launches.
@@ -19,15 +19,26 @@ Extract it and confirm that the `.app` launches.
 ```bash
 mkdir -p /tmp/photo-date-restore-test
 ditto -x -k \
-  "release/Photo-Date-Restore-v1.1.0-macOS-Apple-Silicon.zip" \
+  "release/Photo-Date-Restore-v1.2.0-macOS-Apple-Silicon.zip" \
   /tmp/photo-date-restore-test
 ```
+
+Check every level of the ZIP and the extracted tree for `.DS_Store`. Expect no output from the first and third commands. Review the `__MACOSX/` and `._*` entries listed by the second command.
+
+```bash
+archive="release/Photo-Date-Restore-v1.2.0-macOS-Apple-Silicon.zip"
+zipinfo -1 "$archive" | grep -E '(^|/)(\._)?\.DS_Store$'
+zipinfo -1 "$archive" | grep -E '(^|/)(__MACOSX/|\._[^/]+)'
+find /tmp/photo-date-restore-test -name .DS_Store
+```
+
+`ditto -c` has no exclude option. If you find `.DS_Store` or its `._.DS_Store` counterpart, delete the `.DS_Store` files from the generated `dist/Photo Date Restore.app`, recreate the ZIP, and check again with an empty extraction directory. Leave the source files intact.
 
 Calculate SHA-256 as the primary integrity value and MD5 as a supplementary check, then record them in the GitHub Release notes.
 
 ```bash
-shasum -a 256 "release/Photo-Date-Restore-v1.1.0-macOS-Apple-Silicon.zip"
-md5 "release/Photo-Date-Restore-v1.1.0-macOS-Apple-Silicon.zip"
+shasum -a 256 "release/Photo-Date-Restore-v1.2.0-macOS-Apple-Silicon.zip"
+md5 "release/Photo-Date-Restore-v1.2.0-macOS-Apple-Silicon.zip"
 ```
 
 Hashes change with each build, so do not embed them in the README or usage guide. The Apple Silicon (arm64) distribution is unsigned and not notarized; attach it to the GitHub Release manually.
@@ -40,7 +51,10 @@ Hashes change with each build, so do not embed them in the README or usage guide
 - A large directory shows progress from `Reading metadata:` to `Analyzing:`.
 - Cancel stops safely at the next batch boundary or after the current file, retaining partial results and the report.
 - No popup appears after normal completion or cancellation.
+- Verify the strict checkbox (default OFF) and startup log `JSON match mode: normal|strict`.
+- Verify `Save detailed report` (default OFF, CSV / JSONL), dry-run report saving, replacement confirmation (No prevents starting), and invalid paths rejected before processing.
+- Verify report-save failures are separate from media results and never rerun successful processing.
 - About shows the Version, author, MIT License, and Project URL.
 - With and without ExifTool, verify either its path or clear installation guidance.
-- Dry run creates no output; apply creates copy-mode output.
+- Dry run creates no output media. Apply creates copy-mode output.
 - The app recovers from invalid input, and `Open Output Folder` opens Finder after success.
