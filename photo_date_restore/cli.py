@@ -8,7 +8,7 @@ from pathlib import Path
 from . import exiftool_client as et
 from .models import Status
 from .pipeline import Options, run
-from .report import format_progress_line, summarize, write_report
+from .report import format_progress_line, summarize, summary_lines, validate_report_path, save_report
 from .tz import validate_timezone_name
 
 CONFLICT_STATUSES = {Status.AMBIGUOUS_JSON.value, Status.EXIF_JSON_CONFLICT.value}
@@ -22,8 +22,14 @@ def _timezone_arg(value: str) -> str:
         raise argparse.ArgumentTypeError(str(exc)) from exc
 
 
+class _ArgumentParser(argparse.ArgumentParser):
+    def error(self, message):
+        self.print_usage(sys.stderr)
+        self.exit(3, f"{self.prog}: error: {message}\n")
+
+
 def build_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(prog="photo-date-restore", description=__doc__)
+    p = _ArgumentParser(prog="photo-date-restore", description=__doc__)
     p.add_argument("input", type=Path, help="解析対象フォルダ（再帰）")
 
     mode = p.add_mutually_exclusive_group(required=True)
@@ -37,6 +43,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--timezone", type=_timezone_arg, default=None, help="IANA タイムゾーン名（例 Asia/Tokyo）")
 
     p.add_argument("--report", type=Path, default=None, help="監査レポート出力先（.csv / .jsonl）")
+    p.add_argument("--strict-json-match", action="store_true", help="JSON の対応が一意でないファイルは日時を変更しない")
+    p.add_argument("--overwrite-report", action="store_true", help="既存レポートの上書きを許可する")
     p.add_argument("--report-format", choices=["csv", "jsonl"], default=None)
     p.add_argument("--csv-no-bom", action="store_true")
 
@@ -99,12 +107,29 @@ def main(argv=None) -> int:
         conflict_seconds=args.conflict_seconds,
         tz_tolerance=args.tz_tolerance,
         move_json=args.move_json,
+        strict_json_match=args.strict_json_match,
     )
+
+    if args.report:
+        try:
+            args.report = validate_report_path(args.report, opts)
+            if args.report.exists() and not args.overwrite_report:
+                if not sys.stdin.isatty():
+                    raise ValueError("report already exists; use --overwrite-report to replace it")
+                answer = input(f"レポート {args.report} を上書きしますか？ [y/N]: ")
+                if answer.strip().lower() not in ("y", "yes"):
+                    raise ValueError("report overwrite declined")
+                args.overwrite_report = True
+        except (ValueError, OSError) as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 3
 
     file_progress = None
     if args.verbose:
         def _file_progress(index, row):
             print(format_progress_line(index, row))
+            if row.get("review_reason") or row.get("notes"):
+                print(f"    {row.get('explanation', '')} [{row.get('review_reason', '')};{row.get('notes', '')}]")
 
         file_progress = _file_progress
 
@@ -114,14 +139,20 @@ def main(argv=None) -> int:
         print(f"error: {exc}", file=sys.stderr)
         return 3
 
+    report_failed = False
     if args.report:
-        fmt = args.report_format
-        write_report(rows, args.report, fmt=fmt, csv_bom=not args.csv_no_bom)
+        try:
+            save_report(rows, args.report, fmt=args.report_format, csv_bom=not args.csv_no_bom,
+                        overwrite=args.overwrite_report)
+        except Exception as exc:
+            print(f"error: report was not saved: {exc}", file=sys.stderr)
+            report_failed = True
 
     counts = summarize(rows)
-    print(f"processed {len(rows)} files" + ("" if args.apply else " (dry-run)"))
-    for status, n in sorted(counts.items()):
-        print(f"  {status}: {n}")
+    for line in summary_lines(rows, args.apply):
+        print(line)
+    if report_failed:
+        return 4
 
     if any(s in ERROR_STATUSES for s in counts):
         return 2

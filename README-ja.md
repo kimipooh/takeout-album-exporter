@@ -2,7 +2,7 @@
 
 English: [README.md](README.md)
 
-Version 1.1.0 / MIT License / <https://github.com/kimipooh/takeout-album-exporter>
+Version 1.2.0 / MIT License / <https://github.com/kimipooh/takeout-album-exporter>
 
 Google Photos Takeout から書き出した写真・動画について、Google の JSON メタデータと既存の EXIF/XMP 情報を参照し、欠けた撮影日時と filesystem `mtime` を安全に復元・調整する Python CLI ツールです。macOS 向けには、同じ機能を GUI から利用できる Apple Silicon 版 `Photo Date Restore.app` も提供しています。
 
@@ -32,6 +32,33 @@ photo.jpg.supplemental-metadata.json
 ```
 
 本ツールは同じディレクトリ内の JSON を一意に対応付け、既存の有効な撮影日時は上書きしません。一意に対応した JSON の `photoTakenTime` と十分な timezone 根拠がある場合は撮影日時を復元し、JPEG/TIFF には `DateTimeOriginal` / `CreateDate` を書きます。元々 EXIF がない JPEG/TIFF では新しい EXIF metadata block が作成される場合があります。timezone を確定できない場合は推測で撮影日時 metadata を書かず、`mtime` のみを修復します。JSON の `creationTime` は撮影日時に使いません。
+
+
+## v1.2.0: 通常／strict モードと詳細レポート
+
+通常モードが新しい既定です。JSON 対応が曖昧なら常に停止した v1.1.0 から動作が変わります。CLI の `--strict-json-match`、GUI の `Don't change dates when the JSON match is not unique (strict)`（既定 OFF）で従来の停止動作を選べます。
+
+| 状況 | 通常モード | strict モード |
+| --- | --- | --- |
+| JSON が一意 | v1.1.0 の動作を維持 | 同じ |
+| JSON なし | 変更なし（`NO_JSON`） | 同じ |
+| 曖昧な JSON ＋ EXIF 撮影日時 ＋ 明示 offset / GPS / 安全な siblings / `--timezone` | ファイル自身の根拠で mtime 設定。JSON 保持、注意を記録 | 変更なし、要確認 |
+| 曖昧な JSON ＋ EXIF、timezone 根拠なし | 変更なし、要確認（`TIMEZONE_UNRESOLVED`） | 変更なし |
+| 曖昧な JSON ＋ EXIF、強い根拠の矛盾または DST 重複時刻 | 変更なし、要確認 | 変更なし |
+| 曖昧な JSON ＋ EXIF ＋ 根拠あり、候補 JSON 時刻と不一致 | ファイル自身の根拠で mtime 設定、`CANDIDATE_JSON_MISMATCH` を記録 | 変更なし |
+| 曖昧な JSON、EXIF 等の撮影日時なし | 変更なし（JSON だけでは補完しない） | 同じ |
+
+撮影日時、timezone 根拠、JSON 対応は独立に判断します。曖昧な経路では埋め込み metadata を一切書かず、JSON を移動せず、他ファイルへの sibling 推定根拠にも使いません。`NO_JSON` の動作は両モードとも不変です。
+
+曖昧な経路の offset 優先順は `EXPLICIT` → `GPS` → `INFERRED` → `CLI`。明示 offset は `EXIF:DateTimeOriginal` に属する `OffsetTimeOriginal` だけを使います。EXPLICIT と GPS が矛盾すれば `EVIDENCE_CONFLICT` で停止します。一意に対応した siblings 3件以上の整合した根拠だけを推定に使います。`--timezone` は撮影日のローカル時刻で評価し、DST 重複・欠落時刻はそれぞれ `DST_AMBIGUOUS` / `DST_NONEXISTENT` で要確認です。より強い根拠で解決済みなら、その根拠を保持し CLI timezone との差を `TIMEZONE_ARG_DIFFERS` に記録します。端末の timezone は使用しません。`EXIF:ModifyDate` しかない曖昧ケースは低信頼のため変更せず、通常モードでは `LOW_CONFIDENCE_CAPTURE_DATETIME` を記録します（一意対応時の ModifyDate 動作は不変）。
+
+GUI で詳細を保存するには `Save detailed report`（既定 OFF）を有効にし、既存の `Select...` で保存先を選びます。既定は CSV、JSONL も選べます。CLI は `--report PATH`（形式は `--report-format csv|jsonl` でも指定可能）です。dry-run でも明示指定した report とその親フォルダは作成できます。OUTPUT 内に保存する場合は OUTPUT も親フォルダとして作成されます。メディアと sidecar JSON は変更しません。
+
+保存先は INPUT 内、保護対象 `sources/` 内、`--move-json` 退避先内、既存ディレクトリ・特殊ファイル、メディア拡張子・`.json` を拒否します。symlink 解決後にも確認します。OUTPUT 内は許可されます。既存 report は黙って上書きしません。CLI は `--overwrite-report`、または TTY での `[y/N]` 確認が必要です。非対話では未許可の既存 report を処理前に拒否します。GUI は Start 前の `Replace existing report?` で確認し、No なら処理しません。保存失敗は写真処理と分けて表示し、完了結果を保持して再処理しません（CLI 終了コード 4）。Cancel 後の report は処理済みの確定行だけを含むとログに表示します。
+
+CLI の従来の先頭行・status 別行は維持し、続けて `results:`（changed / planned / not needed / unchanged / error、needs review）と必要時の `notes:` を表示します。`-v` は要確認理由・注意がある行に説明とコードの字下げ行を追加します。GUI は同じ共有集計から結果件数・要確認件数と短い説明を先に表示します。JSON 対応未確定の注意と、日時処理の成功は別に記録します。
+
+追加列、status と result / needs_review の対応、終了コード 0/1/2/3/4 と互換性変更は [利用マニュアル](docs/ja/usage.md#互換性追加列終了コード) を参照してください。
 
 ## 主な機能
 
@@ -90,7 +117,7 @@ python -m pip install -e .
 python -m photo_date_restore \
   "/path/to/Google Photos/Album" \
   --output "./output" \
-  --report "./report.csv"
+  --report "./report-dry-run.csv"
 ```
 
 この段階では写真のコピー、EXIF 更新、mtime 変更は行われません。report を確認してください。
@@ -103,7 +130,7 @@ dry-run の report を確認し、問題がなければ `--apply` を追加し�
 python -m photo_date_restore \
   "/path/to/Google Photos/Album" \
   --output "./output" \
-  --report "./report.csv" \
+  --report "./report-apply.csv" \
   --apply
 ```
 

@@ -2,7 +2,7 @@
 
 - 文書種別: 設計・保守仕様（日本語正本）
 - 対象リポジトリ: `takeout-album-exporter`
-- 状態: **v1.0 実装済み**。実装との差異は本書冒頭の「現行実装との対応」を優先する。
+- 状態: **v1.2.0**（基礎設計 v1.0、2026-11-10 追補を優先）。実装との差異は本書冒頭の「現行実装との対応」を優先する。
 - 文字コード: UTF-8 (BOM なし)。本書は Codex CLI への実装引き継ぎ入力として機械処理されるため、`CLAUDE.md` の「機械処理される可能性が高い Markdown は BOM なし」規定を適用する。
 - 実データ調査日: 2026-08-27
 - 調査環境: macOS (Darwin 25.6.0, APFS), ExifTool 13.55, Python 3.9.6, ffmpeg あり
@@ -11,6 +11,7 @@
 
 | 日付 | 内容 |
 | --- | --- |
+| 2026-11-10 | v1.2.0: 通常／strict モード、共通結果、詳細 report の追補 |
 | 2026-08-27 | 初版設計（実データ調査含む） |
 | 2026-08-27（追補） | v1.0 実装に向けた方針修正: (1) §23-1 のタイムゾーン既定値を「システムローカル既定」から撤回し、根拠なき推測を禁止（§8.2, §23-1）。(2) `creationTime` fallback を v1.0 の実装対象外に確定し将来機能として明記（§7.1, §19.2）。(3) EXIF 書き込みを形式非依存の `write_media_datetime()` ディスパッチとして整理（§9.2, §20）。(4) `EXIF_JSON_MATCH_TZ` を根拠別に 4 分割（`_EXPLICIT` / `_GPS` / `_INFERRED` / `POSSIBLE_TZ`）し、単一ファイルの implied offset だけでは確定扱いにしないよう修正（§6.3, §15.3, §22.1）。この追補は前回設計の全面書き直しではなく、該当箇所のみの修正である。 |
 | 2026-08-27（文書再編） | v1.0 実装・CLI・81テストに照合し、日本語正本として `docs/ja/` へ移設。利用方法は [`usage.md`](usage.md) へ分離し、未実装案を現行機能と区別した。 |
@@ -19,7 +20,7 @@
 
 本書は初版の設計判断、実データ調査、将来案を情報を落とさず保持している。一方、実装後のモジュール構成やCLIは一部が当初案と異なる。現在利用できる操作は [`usage.md`](usage.md) と `photo-date-restore --help` を正とし、本書中の `--resume`、`--jobs`、`--json-fallback creation-time`、`--enable-heic`、`--enable-video`、`--add-offset`、`--edited-policy`、`--filename-date`、`albums.csv`、明示的なbirth time制御は、すべて未実装または将来案である。
 
-現行v1.0の要点は次のとおり。
+基礎実装v1.0の要点は次のとおり。
 
 - 必須の排他的モードは `--output DIR` または `--in-place`。既定はdry-runで、実変更には `--apply` が必要。
 - メタデータ書き込み対応はJPEG、TIFF、PNG。HEICと動画は解析・mtime対象になり得るが、メタデータ書き込みは未対応。
@@ -310,7 +311,7 @@ python -m photo_date_restore ~/Desktop/適当なフォルダ     # sidecar が�
 ### 5.0 基本方針
 
 > **ファイル名だけの推測で危険な JSON を割り当ててはいけない。**
-> 一意に決まらなければ `AMBIGUOUS_JSON` として処理を止める。
+> JSON の一意性を保持する。非一意時は 2026-11-10 追補の通常／strict モードで判定する。
 
 GPTH v3 は「メディア名を各種変換して `<変換名>.json` が存在するか試す」という **前方生成** 方式を採る
 （`lib/date_extractors/json_extractor.dart`）。これは実績があるが、以下の弱点がある。
@@ -394,10 +395,10 @@ is_media_sidecar(j) :=
 判定規則:
 
 1. M に対して **最上位 tier のマッチが 1 件だけ** → 採用（`json_match_tier` をレポートに記録）
-2. 最上位 tier が **同点で複数** → `AMBIGUOUS_JSON`。**日時書き込みを行わない**
+2. 最上位 tier が **同点で複数** → 対応未確定。**strict は停止、通常は追補のファイル根拠で mtime のみ判定**
 3. マッチ 0 件 → `NO_JSON`
 4. **1 つの JSON は 1 つのメディアにしか割り当てない（1:1 制約）。** 割り当て確定後、
-   同じ JSON が別メディアの最上位候補でもあった場合は **両方を `AMBIGUOUS_JSON` に戻す**
+   同じ JSON が別メディアの最上位候補でもあった場合は **両方を対応未確定として追補のモード別判定へ進める**
 5. T5 のみが存在する場合は `NO_JSON` 扱い（レポートには「弱候補あり」を記録して利用者が判断できるようにする）
 
 ### 5.5 なぜ `title` を軸にするか
@@ -444,6 +445,8 @@ is_media_sidecar(j) :=
 | `QuickTime:MediaModifyDate` 単独 | エンコード日時 | — |
 
 ### 6.2 決定フロー
+
+以下は基礎設計のフロー。曖昧ケースは 2026-11-10 追補で拡張し、creationTime fallback は未実装。
 
 ```
                       ┌───────────────────────────┐
@@ -989,6 +992,8 @@ dry-run で **行わないこと**（要求仕様どおり）:
 ファイル変更 / EXIF 書き込み / mtime 変更 / ファイルコピー / JSON 移動 / ディレクトリ作成
 ```
 
+明示指定したレポートの保存と、その親ディレクトリの作成は例外です。
+
 dry-run で **行うこと**:
 
 - 全ファイルの走査・JSON 対応付け・メタデータ読み取り・日時決定・照合
@@ -1007,8 +1012,8 @@ dry-run では `NoOpApplier` を注入する。**個々のロジックに `if dr
 ### 15.1 形式
 
 - `--report PATH`（拡張子 `.csv` / `.jsonl` で自動判定、`--report-format` で明示指定可）
-- 未指定時は `OUTPUT/_report/report-YYYYMMDD-HHMMSS.csv`（copy mode）または
-  カレントディレクトリ（in-place mode）
+- 当初案の既定保存先は `OUTPUT/_report/report-YYYYMMDD-HHMMSS.csv`（copy mode）または
+  カレントディレクトリ（in-place mode）。現行 CLI では `--report` を指定した場合のみ保存する。
 - CSV は **UTF-8 BOM 付き**で出力する（Excel で日本語ファイル名が文字化けしないため。
   `CLAUDE.md` の BOM 規定は Markdown に対するものであり、CSV には適用されないが、
   ここでは可読性のために BOM を付ける。`--csv-no-bom` で無効化可）
@@ -1085,7 +1090,7 @@ dry-run では `NoOpApplier` を注入する。**個々のロジックに `if dr
 - 既定: プログレス表示 + 終了時サマリ（status 別件数）
 - `CONFLICT` / `AMBIGUOUS_JSON` / `VERIFY_FAILED` / `ERROR` は **終了時に必ず一覧表示**する
   （レポートを開かなくても気づけるように）
-- 終了コード: `0` = 全件解決、`1` = 要確認あり（CONFLICT / AMBIGUOUS / NO_DATE）、`2` = ERROR あり、`3` = 致命的エラー
+- 終了コード: `0` = 全件解決、`1` = 要確認あり（CONFLICT / AMBIGUOUS / NO_DATE）、`2` = ERROR あり、`3` = 不正引数・処理前の致命的エラー、`4` = 処理後の report 保存失敗
 
 ---
 
@@ -1264,10 +1269,10 @@ Python パッケージとして `python -m photo_date_restore` でも、
 
 ```bash
 # 1. まず何が起きるか確認（既定 dry-run）
-photo-date-restore sources/Takeout --output out --report report.csv
+photo-date-restore sources/Takeout --output out --report report-dry-run.csv
 
 # 2. 問題なければ実行
-photo-date-restore sources/Takeout --output out --apply --report report.csv
+photo-date-restore sources/Takeout --output out --apply --report report-apply.csv
 
 # 3. 特定アルバムだけ
 photo-date-restore "sources/Takeout/Google フォト/サンプルアルバムA" --output out --apply
@@ -1282,8 +1287,8 @@ photo-date-restore ~/Photos/Takeout --in-place --apply --timezone Asia/Tokyo
 photo-date-restore ~/Photos/Takeout --in-place --apply \
     --move-json ~/Photos/json-sidecars --timezone Asia/Tokyo
 
-# 7. 監査のみ（何も書かない）
-photo-date-restore sources/Takeout --output /dev/null --dry-run --report audit.jsonl
+# 7. 監査のみ（明示 report だけ保存）
+photo-date-restore sources/Takeout --output out-audit --dry-run --report audit.jsonl
 ```
 
 ### 19.4 利用者の叩き台からの変更点
@@ -1574,3 +1579,66 @@ Codex CLI への引き継ぎ単位として、以下のフェーズに分割す�
 ## 付録 B. 一般化した検証根拠
 
 複数の一般化サンプルにより、JSON `title` と basename の照合、supplemental-metadata 形式、既存日時の優先、timezone 根拠、`creationTime` と `MetadataDate` の除外を検証した。実際のファイル名、アルバム名、撮影日時、位置情報、および件数は公開文書に記載しない。
+
+## 2026-11-10 追補: v1.2.0 通常／strict モードと詳細レポート
+
+通常モードが新しい既定です。JSON 対応が曖昧なら常に停止した v1.1.0 から動作が変わります。CLI の `--strict-json-match`、GUI の `Don't change dates when the JSON match is not unique (strict)`（既定 OFF）で従来の停止動作を選べます。
+
+| 状況 | 通常モード | strict モード |
+| --- | --- | --- |
+| JSON が一意 | v1.1.0 の動作を維持 | 同じ |
+| JSON なし | 変更なし（`NO_JSON`） | 同じ |
+| 曖昧な JSON ＋ EXIF 撮影日時 ＋ 明示 offset / GPS / 安全な siblings / `--timezone` | ファイル自身の根拠で mtime 設定。JSON 保持、注意を記録 | 変更なし、要確認 |
+| 曖昧な JSON ＋ EXIF、timezone 根拠なし | 変更なし、要確認（`TIMEZONE_UNRESOLVED`） | 変更なし |
+| 曖昧な JSON ＋ EXIF、強い根拠の矛盾または DST 重複時刻 | 変更なし、要確認 | 変更なし |
+| 曖昧な JSON ＋ EXIF ＋ 根拠あり、候補 JSON 時刻と不一致 | ファイル自身の根拠で mtime 設定、`CANDIDATE_JSON_MISMATCH` を記録 | 変更なし |
+| 曖昧な JSON、EXIF 等の撮影日時なし | 変更なし（JSON だけでは補完しない） | 同じ |
+
+撮影日時、timezone 根拠、JSON 対応は独立に判断します。曖昧な経路では埋め込み metadata を一切書かず、JSON を移動せず、他ファイルへの sibling 推定根拠にも使いません。`NO_JSON` の動作は両モードとも不変です。
+
+曖昧な経路の offset 優先順は `EXPLICIT` → `GPS` → `INFERRED` → `CLI`。明示 offset は `EXIF:DateTimeOriginal` に属する `OffsetTimeOriginal` だけを使います。EXPLICIT と GPS が矛盾すれば `EVIDENCE_CONFLICT` で停止します。一意に対応した siblings 3件以上の整合した根拠だけを推定に使います。`--timezone` は撮影日のローカル時刻で評価し、DST 重複・欠落時刻はそれぞれ `DST_AMBIGUOUS` / `DST_NONEXISTENT` で要確認です。より強い根拠で解決済みなら、その根拠を保持し CLI timezone との差を `TIMEZONE_ARG_DIFFERS` に記録します。端末の timezone は使用しません。`EXIF:ModifyDate` しかない曖昧ケースは低信頼のため変更せず、通常モードでは `LOW_CONFIDENCE_CAPTURE_DATETIME` を記録します（一意対応時の ModifyDate 動作は不変）。
+
+GUI で詳細を保存するには `Save detailed report`（既定 OFF）を有効にし、既存の `Select...` で保存先を選びます。既定は CSV、JSONL も選べます。CLI は `--report PATH`（形式は `--report-format csv|jsonl` でも指定可能）です。dry-run でも明示指定した report とその親フォルダは作成できます。OUTPUT 内に保存する場合は OUTPUT も親フォルダとして作成されます。メディアと sidecar JSON は変更しません。
+
+保存先は INPUT 内、保護対象 `sources/` 内、`--move-json` 退避先内、既存ディレクトリ・特殊ファイル、メディア拡張子・`.json` を拒否します。symlink 解決後にも確認します。OUTPUT 内は許可されます。既存 report は黙って上書きしません。CLI は `--overwrite-report`、または TTY での `[y/N]` 確認が必要です。非対話では未許可の既存 report を処理前に拒否します。GUI は Start 前の `Replace existing report?` で確認し、No なら処理しません。保存失敗は写真処理と分けて表示し、完了結果を保持して再処理しません（CLI 終了コード 4）。Cancel 後の report は処理済みの確定行だけを含むとログに表示します。
+
+CLI の従来の先頭行・status 別行は維持し、続けて `results:`（changed / planned / not needed / unchanged / error、needs review）と必要時の `notes:` を表示します。`-v` は要確認理由・注意がある行に説明とコードの字下げ行を追加します。GUI は同じ共有集計から結果件数・要確認件数と短い説明を先に表示します。JSON 対応未確定の注意と、日時処理の成功は別に記録します。
+
+### 互換性・追加列・終了コード
+
+新 status は `EXIF_TZ_RESOLVED_AMBIGUOUS_JSON`。既存 status と全既存列の順序・意味は保持します。`json_candidates` は従来の候補／競合件数、`json_photo_taken_time` は一意対応 JSON のみ（曖昧候補で埋めない）、`new_mtime` は dry-run でも予定値です。新列は既存列の後ろに追加します。
+
+| 追加列 | 値・意味 |
+| --- | --- |
+| `run_id`, `run_started_at`, `app_version`, `run_mode`, `json_match_mode`, `timezone_arg` | 実行ID、UTC開始時刻（Z）、version、`DRY_RUN` / `APPLY`、`NORMAL` / `STRICT`、timezone 指定 |
+| `result`, `needs_review`, `review_reason`, `notes`, `explanation` | 結果分類、`TRUE` / `FALSE`、要確認コード、`;` 区切り注意コード、英語説明 |
+| `json_match_state` | `UNIQUE` / `SHARED` / `MULTIPLE_CANDIDATES` / `NONE` / `PARSE_ERROR` |
+| `json_candidate_count`, `json_candidate_files`, `json_shared_media_count` | distinct JSON 数、`;` 区切り候補名、共有メディア数（1 JSON を3メディアで共有なら 1 / 3） |
+| `candidate_json_compared`, `candidate_json_photo_taken_time`, `candidate_json_difference_seconds` | 曖昧候補が1件のときの参考比較。採用根拠ではない |
+| `datetime_consistency` | `MATCH` / `MATCH_WITH_OFFSET` / `OFFSET_POSSIBLE` / `MISMATCH` / `NOT_COMPARABLE` |
+| `capture_datetime_utc`, `capture_datetime_basis` | 解決した絶対時刻と根拠（例 `EXIF:DateTimeOriginal+EXPLICIT`、`JSON:photoTakenTime`）。未解決は空欄 |
+| `mtime_basis` | `FILE_EVIDENCE` / `JSON_PHOTO_TAKEN_TIME` / `NONE` |
+| `planned_mtime`, `applied_mtime` | 予定値、実適用後の値（dry-run の実績は空欄） |
+| `mtime_result`, `metadata_result`, `json_move_result` | `PLANNED` / `DONE` / `NOT_NEEDED` / `NONE` / `SKIPPED` / `FAILED` |
+
+`review_reason` は `STRICT_JSON_MATCH` / `NO_CAPTURE_DATETIME` / `LOW_CONFIDENCE_CAPTURE_DATETIME` / `TIMEZONE_UNRESOLVED` / `EVIDENCE_CONFLICT` / `DST_AMBIGUOUS` / `DST_NONEXISTENT` / `JSON_EXIF_CONFLICT` / `NO_DATE`。注意コードは `JSON_MATCH_UNCONFIRMED` / `CANDIDATE_JSON_MISMATCH` / `TIMEZONE_ARG_DIFFERS` / `GPS_NOT_TZ_SHAPED` です。候補 JSON が1件で時差未解決なら、時計差が時差形でも `OFFSET_POSSIBLE` と記録するだけで変更しません。複数候補では比較しません。
+
+| status / 操作結果 | `result` | `needs_review` |
+| --- | --- | --- |
+| `ERROR`, `VERIFY_FAILED` | `ERROR` | `FALSE` |
+| `AMBIGUOUS_JSON`, `EXIF_JSON_CONFLICT`, `NO_DATE` | `UNCHANGED` | `TRUE` |
+| `NO_CHANGE`, `OK_EXIF`（操作なし） | `NOT_NEEDED` | `FALSE` |
+| `NO_JSON`, `OUTPUT_EXISTS`, `UNSUPPORTED`, `SKIPPED`（操作なし） | `UNCHANGED` | `FALSE` |
+| `EXIF_TZ_RESOLVED_AMBIGUOUS_JSON`, `EXIF_JSON_MATCH`, `EXIF_JSON_MATCH_TZ_EXPLICIT`, `EXIF_JSON_MATCH_TZ_GPS`, `EXIF_JSON_MATCH_TZ_INFERRED`, `EXIF_JSON_POSSIBLE_TZ`, `JSON_TIME_USED`, `JSON_TIME_MTIME_ONLY` | 実施 `DONE` あり → `CHANGED`、予定 `PLANNED` あり → `PLANNED`、他は `UNCHANGED` | `FALSE` |
+
+結果分類は status だけでなく操作実績から決まります。エラーを優先し、それ以外は `DONE` → `PLANNED` → 修正不要 → 未変更の順です。例えば `OK_EXIF` でも JSON 退避が実施／予定なら `CHANGED` / `PLANNED` です。再実行で既に正しければ `NO_CHANGE` / `NOT_NEEDED` になり、不要な ExifTool 書込みはしません。
+
+| CLI 終了コード | 意味 |
+| --- | --- |
+| 0 | 通常完了。通常モードで曖昧 JSON でも日時解決済みなら 0（従来の 1 から変更） |
+| 1 | `AMBIGUOUS_JSON` / `EXIF_JSON_CONFLICT` / `NO_DATE` の要確認あり |
+| 2 | `ERROR` / `VERIFY_FAILED` あり |
+| 3 | 不正引数・処理前の致命的エラー。report パス不正や上書き未許可を含む。argparse usage error も従来の 2 から 3 に変更 |
+| 4 | 処理後の report 保存失敗。写真処理の集計は表示され、再処理しない |
+
+優先順は report 保存失敗 4 → メディアエラー 2 → 要確認 1 → 0。report の事前検証エラーは処理前に 3 です。

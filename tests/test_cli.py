@@ -63,7 +63,10 @@ def test_verbose_off_keeps_summary_only(tmp_path, monkeypatch, capsys):
     ])
 
     assert main([str(tmp_path), "--output", str(tmp_path / "out")]) == 0
-    assert capsys.readouterr().out == "processed 1 files (dry-run)\n  EXIF_JSON_MATCH: 1\n"
+    assert capsys.readouterr().out == (
+        "processed 1 files (dry-run)\n  EXIF_JSON_MATCH: 1\nresults:\n"
+        "  changed: 0\n  planned: 0\n  not needed: 0\n  unchanged: 0\n  error: 0\n  needs review: 0\n"
+    )
 
 
 def test_verbose_prints_rows_and_preserves_summary_and_exit_code(tmp_path, monkeypatch, capsys):
@@ -82,14 +85,16 @@ def test_verbose_prints_rows_and_preserves_summary_and_exit_code(tmp_path, monke
         "[1] a/b.jpg — Existing date matched Google metadata\n"
         "processed 1 files (dry-run)\n"
         "  EXIF_JSON_MATCH: 1\n"
+        "results:\n"
+        "  changed: 0\n  planned: 0\n  not needed: 0\n  unchanged: 0\n  error: 0\n  needs review: 0\n"
     )
 
 
-def test_version_is_1_1_0(tmp_path, capsys):
+def test_version_is_1_2_0(tmp_path, capsys):
     assert main([str(tmp_path), "--output", str(tmp_path / "out"), "--version"]) == 0
-    assert capsys.readouterr().out == "photo-date-restore 1.1.0\n"
+    assert capsys.readouterr().out == "photo-date-restore 1.2.0\n"
 
 
 def test_version_alone_needs_no_other_arguments(capsys):
     assert main(["--version"]) == 0
-    assert capsys.readouterr().out == "photo-date-restore 1.1.0\n"
+    assert capsys.readouterr().out == "photo-date-restore 1.2.0\n"

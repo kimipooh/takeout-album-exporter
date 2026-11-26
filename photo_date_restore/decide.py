@@ -5,7 +5,7 @@ Design reference: docs/design.md §6 (decision flow), §6.3 (match tiers),
 """
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 from .models import (
@@ -17,6 +17,7 @@ from .models import (
     Status,
     TzSource,
 )
+from .metaread import FALLBACK_TAGS
 from .tz import DEFAULT_TZ_TOLERANCE, SIBLING_MIN_COUNT, implied_offset_seconds, round_to_quarter_hour
 
 DEFAULT_CONFLICT_SECONDS = 60
@@ -180,3 +181,83 @@ def _decide_case_b(
         planned_mtime_action="SET",
         mtime_datetime=json_utc,
     )
+
+
+def decide_ambiguous(
+    existing: Optional[DateCandidate],
+    candidate_sidecars: list[SidecarInfo],
+    *,
+    gps_utc: Optional[datetime] = None,
+    explicit_offset_seconds: Optional[int] = None,
+    sibling_offset_seconds: Optional[int] = None,
+    sibling_count: int = 0,
+    timezone_name: Optional[str] = None,
+    conflict_seconds: int = DEFAULT_CONFLICT_SECONDS,
+    tz_tolerance: int = DEFAULT_TZ_TOLERANCE,
+    strict: bool = False,
+) -> Decision:
+    """Use independent file evidence only; candidates are informational only."""
+    from .tz import gps_derived_offset, local_timezone_offset, MAX_TZ_OFFSET
+
+    d = Decision(status=Status.AMBIGUOUS_JSON)
+    notes = []
+    reason = "NO_CAPTURE_DATETIME" if existing is None else "TIMEZONE_UNRESOLVED"
+    if existing is not None:
+        low_confidence = existing.source_tag in FALLBACK_TAGS
+        if low_confidence:
+            reason = "LOW_CONFIDENCE_CAPTURE_DATETIME"
+        explicit = explicit_offset_seconds if existing.source_tag == "EXIF:DateTimeOriginal" else None
+        # Reject malformed offsets rather than letting bad metadata become evidence.
+        if explicit is not None and (abs(explicit) > MAX_TZ_OFFSET or explicit % 60):
+            explicit = None
+        gps = gps_derived_offset(existing.value, gps_utc, tz_tolerance) if gps_utc else None
+        if gps_utc is not None and gps is None:
+            notes.append("GPS_NOT_TZ_SHAPED")
+        cli, cli_reason = local_timezone_offset(existing.value, timezone_name) if timezone_name else (None, "")
+        offset, source = None, TzSource.NONE
+        if low_confidence:
+            pass
+        elif explicit is not None and gps is not None and explicit != gps:
+            reason = "EVIDENCE_CONFLICT"
+        else:
+            if explicit is not None:
+                offset, source = explicit, TzSource.EXPLICIT
+            elif gps is not None:
+                offset, source = gps, TzSource.GPS
+            elif sibling_offset_seconds is not None and sibling_count >= SIBLING_MIN_COUNT:
+                offset, source = sibling_offset_seconds, TzSource.INFERRED
+            elif cli is not None:
+                offset, source = cli, TzSource.CLI
+            elif cli_reason:
+                reason = cli_reason
+            if offset is not None:
+                if timezone_name and source != TzSource.CLI and (cli_reason or cli != offset):
+                    notes.append("TIMEZONE_ARG_DIFFERS")
+                instant = (existing.value - timedelta(seconds=offset)).replace(tzinfo=timezone.utc)
+                d.capture_datetime_utc = instant
+                d.capture_datetime_basis = f"{existing.source_tag}+{source.value}"
+                d.selected_datetime = existing.value
+                d.selected_datetime_source = existing.source_tag
+                d.timezone_offset_seconds = offset
+                d.timezone_source = source
+                if not strict:
+                    d.status = Status.EXIF_TZ_RESOLVED_AMBIGUOUS_JSON
+                    d.planned_mtime_action = "SET"
+                    d.mtime_datetime = instant
+                    notes.append("JSON_MATCH_UNCONFIRMED")
+                reason = ""
+        if len(candidate_sidecars) == 1 and candidate_sidecars[0].photo_taken_time is not None:
+            candidate = candidate_sidecars[0]
+            d.candidate_json_compared = candidate.path
+            d.candidate_json_photo_taken_time = candidate.photo_taken_time
+            if d.capture_datetime_utc is not None:
+                diff = (d.capture_datetime_utc - candidate.photo_taken_time).total_seconds()
+                d.candidate_json_difference_seconds = diff
+                d.datetime_consistency = "MATCH_WITH_OFFSET" if abs(diff) <= conflict_seconds else "MISMATCH"
+                if d.datetime_consistency == "MISMATCH":
+                    notes.append("CANDIDATE_JSON_MISMATCH")
+            elif round_to_quarter_hour(implied_offset_seconds(existing.value, candidate.photo_taken_time), tz_tolerance) is not None:
+                d.datetime_consistency = "OFFSET_POSSIBLE"
+    d.review_reason = "STRICT_JSON_MATCH" if strict else reason
+    d.notes = ";".join(notes)
+    return d

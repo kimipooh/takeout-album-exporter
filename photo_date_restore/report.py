@@ -3,6 +3,9 @@ from __future__ import annotations
 
 import csv
 import json
+import os
+import shutil
+import tempfile
 from pathlib import Path
 from typing import Iterable, List
 
@@ -39,6 +42,15 @@ REPORT_COLUMNS: List[str] = [
     "new_mtime",
     "error",
     "message",
+]
+
+REPORT_COLUMNS += [
+    "run_id", "run_started_at", "app_version", "run_mode", "json_match_mode", "timezone_arg",
+    "result", "needs_review", "review_reason", "notes", "explanation",
+    "json_match_state", "json_candidate_count", "json_candidate_files", "json_shared_media_count",
+    "candidate_json_compared", "candidate_json_photo_taken_time", "candidate_json_difference_seconds",
+    "datetime_consistency", "capture_datetime_utc", "capture_datetime_basis", "mtime_basis",
+    "planned_mtime", "applied_mtime", "mtime_result", "metadata_result", "json_move_result",
 ]
 
 
@@ -83,6 +95,8 @@ def format_progress_line(index: int, row: dict) -> str:
 
 
 STATUS_DESCRIPTIONS = {
+    Status.EXIF_TZ_RESOLVED_AMBIGUOUS_JSON.value:
+        "File date resolved from existing capture date and time zone; JSON match unconfirmed",
     Status.NO_CHANGE.value: "Already up to date; no change needed",
     Status.OK_EXIF.value: "Kept the existing capture date already in the file",
     Status.EXIF_JSON_MATCH.value: "Existing date matched Google metadata",
@@ -113,3 +127,73 @@ STATUS_DESCRIPTIONS = {
 def describe_status(status: str) -> str:
     """Human-readable text for a status. Unknown values fall back to the raw code."""
     return STATUS_DESCRIPTIONS.get(status, status or "")
+
+
+def validate_report_path(path: Path, opts) -> Path:
+    """Read-only preflight; resolve symlinks before checking protected roots."""
+    from .pipeline import MEDIA_EXTENSIONS_ALL, PROTECTED_SOURCES_ROOT
+
+    path = Path(path)
+    resolved = path.resolve(strict=False)
+    roots = [(opts.input, "INPUT"), (PROTECTED_SOURCES_ROOT, "sources/")]
+    if opts.move_json is not None:
+        roots.append((opts.move_json, "--move-json destination"))
+    for root, label in roots:
+        root = root.resolve()
+        if resolved == root or root in resolved.parents:
+            raise ValueError(f"report path must be outside {label}")
+    if resolved.exists() and (resolved.is_dir() or not resolved.is_file()):
+        raise ValueError("report path must be a regular file, not a directory or special file")
+    if path.suffix.lower() in MEDIA_EXTENSIONS_ALL | {".json"} or resolved.suffix.lower() in MEDIA_EXTENSIONS_ALL | {".json"}:
+        raise ValueError("report path must not have a media or .json extension")
+    return resolved
+
+
+def save_report(rows, path: Path, fmt: str = None, csv_bom: bool = True, overwrite: bool = False) -> None:
+    """Save exclusively, or atomically replace an explicitly approved report."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fmt = fmt or ("jsonl" if str(path).endswith(".jsonl") else "csv")
+    # Use the existing serializers in a private temporary file. An exclusive
+    # destination open protects against a file appearing after preflight.
+    temporary = None
+    created = False
+    try:
+        with tempfile.NamedTemporaryFile(dir=path.parent, prefix=".report-", delete=False) as stream:
+            temporary = Path(stream.name)
+        write_report(rows, temporary, fmt=fmt, csv_bom=csv_bom)
+        if overwrite:
+            os.replace(temporary, path)
+        else:
+            with path.open("xb") as dest:
+                created = True
+                with temporary.open("rb") as source:
+                    shutil.copyfileobj(source, dest)
+        created = False
+    except Exception:
+        if created:
+            path.unlink()
+        raise
+    finally:
+        if temporary is not None and temporary.exists():
+            temporary.unlink()
+
+
+def summary_lines(rows, apply: bool) -> List[str]:
+    """Status-compatible summary plus independent result/review/note counts."""
+    rows = list(rows)
+    counts = summarize(rows)
+    lines = [f"processed {len(rows)} files" + ("" if apply else " (dry-run)")]
+    lines.extend(f"  {status}: {count}" for status, count in sorted(counts.items()))
+    lines.append("results:")
+    for result in ("CHANGED", "PLANNED", "NOT_NEEDED", "UNCHANGED", "ERROR"):
+        lines.append(f"  {result.lower().replace('_', ' ')}: {sum(row.get('result') == result for row in rows)}")
+    lines.append(f"  needs review: {sum(row.get('needs_review') == 'TRUE' for row in rows)}")
+    notes = {}
+    for row in rows:
+        for note in set(filter(None, row.get("notes", "").split(";"))):
+            notes[note] = notes.get(note, 0) + 1
+    if notes:
+        lines.append("notes:")
+        lines.extend(f"  {note}: {count}" for note, count in sorted(notes.items()))
+    return lines

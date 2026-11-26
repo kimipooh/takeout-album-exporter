@@ -26,6 +26,7 @@ class Status(str, Enum):
     NO_JSON = "NO_JSON"
     NO_DATE = "NO_DATE"
     AMBIGUOUS_JSON = "AMBIGUOUS_JSON"
+    EXIF_TZ_RESOLVED_AMBIGUOUS_JSON = "EXIF_TZ_RESOLVED_AMBIGUOUS_JSON"
     UNSUPPORTED = "UNSUPPORTED"
     VERIFY_FAILED = "VERIFY_FAILED"
     OUTPUT_EXISTS = "OUTPUT_EXISTS"
@@ -122,3 +123,11 @@ class Decision:
     mtime_datetime: Optional[datetime] = None  # aware UTC instant to set as mtime
     message: str = ""
     error: str = ""
+    review_reason: str = ""
+    notes: str = ""
+    datetime_consistency: str = "NOT_COMPARABLE"
+    capture_datetime_utc: Optional[datetime] = None
+    capture_datetime_basis: str = ""
+    candidate_json_compared: str = ""
+    candidate_json_photo_taken_time: Optional[datetime] = None
+    candidate_json_difference_seconds: Optional[float] = None

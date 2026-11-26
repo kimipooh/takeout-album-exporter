@@ -160,13 +160,12 @@ def test_build_options_expands_user_paths():
     assert opts.output == Path("~/y").expanduser()
 
 
-def test_summary_lines_mirror_cli_summary_shape():
-    rows = [{"status": "Z"}, {"status": "A"}, {"status": "A"}]
-
-    assert support.summary_lines(rows, apply=False) == [
-        "processed 3 files (dry-run)", "  A: 2", "  Z: 1",
-    ]
-    assert support.summary_lines(rows, apply=True) == ["processed 3 files", "  A: 2", "  Z: 1"]
+def test_summary_lines_show_results_before_statuses():
+    rows = [{"status": "AMBIGUOUS_JSON", "result": "UNCHANGED", "needs_review": "TRUE"}]
+    lines = support.summary_lines(rows, apply=False)
+    assert lines[0] == "results:"
+    assert "  unchanged: 1" in lines and "  needs review: 1" in lines
+    assert lines.index("  needs review: 1") < lines.index("  AMBIGUOUS_JSON: 1")
 
 
 def test_gui_defaults_are_safe_and_verbose():
@@ -214,4 +213,72 @@ def test_app_version_falls_back_when_metadata_is_unavailable(monkeypatch):
 
 
 def test_cancelled_lines():
-    assert support.cancelled_lines([{}, {}]) == ["Processing cancelled.", "Processed: 2 files"]
+    assert support.cancelled_lines([{}, {}]) == ["Processing cancelled.", "Processed: 2 files",
+        "The report contains only processed files (finalized results)."]
+
+
+def test_strict_mapping_and_report_confirmation(tmp_path):
+    settings = _valid_settings(tmp_path)
+    assert support.build_options(settings, "exiftool").strict_json_match is False
+    assert settings.write_report is False and settings.report_format == "csv"
+    settings.strict_json_match = True
+    assert support.build_options(settings, "exiftool").strict_json_match is True
+    settings.write_report = True
+    settings.report_path = str(tmp_path / "report.csv")
+    assert not support.report_needs_confirmation(settings)
+    assert support.approve_report_overwrite(settings, False)
+    Path(settings.report_path).write_bytes(b"existing")
+    assert support.report_needs_confirmation(settings)
+    assert not support.approve_report_overwrite(settings, False)
+    assert not settings.overwrite_report
+    assert support.approve_report_overwrite(settings, True)
+    assert settings.overwrite_report
+    assert Path(settings.report_path).read_bytes() == b"existing"
+
+
+@pytest.mark.parametrize("kind", ["input", "sources", "directory", "media", "json", "symlink"])
+def test_gui_report_validation_uses_shared_rules(tmp_path, monkeypatch, kind):
+    settings = _valid_settings(tmp_path)
+    protected = tmp_path / "sources"
+    protected.mkdir()
+    monkeypatch.setattr(pipeline, "PROTECTED_SOURCES_ROOT", protected)
+    link = tmp_path / "link"
+    link.symlink_to(Path(settings.input_dir), target_is_directory=True)
+    settings.write_report = True
+    settings.report_path = str({
+        "input": Path(settings.input_dir) / "r.csv", "sources": protected / "r.csv",
+        "directory": tmp_path, "media": tmp_path / "p.jpg", "json": tmp_path / "p.json",
+        "symlink": link / "r.csv",
+    }[kind])
+    with pytest.raises(GuiValidationError):
+        support.validate_settings(settings)
+    assert not Path(settings.output_dir).exists()
+
+
+@pytest.mark.parametrize("strict", [False, True])
+def test_cli_gui_report_rows_identical(tmp_path, monkeypatch, strict):
+    import csv
+    import json
+    from photo_date_restore import cli, report
+    settings = _valid_settings(tmp_path)
+    settings.strict_json_match = strict
+    root = Path(settings.input_dir)
+    for name in ("image.jpg", "image(1).jpg"):
+        (root / name).write_bytes(b"media")
+    (root / "image.jpg.json").write_text(json.dumps({
+        "title": "image.jpg", "photoTakenTime": {"timestamp": "1577836800"}}))
+    monkeypatch.setattr(cli.et, "find_exiftool", lambda _: "exiftool")
+    monkeypatch.setattr(pipeline.et, "read_tags_batch", lambda paths, **kw: {
+        str(p): {"File:FileType": "JPEG", "EXIF:DateTimeOriginal": "2020:01:01 09:00:00",
+                 "EXIF:OffsetTimeOriginal": "+09:00"} for p in paths})
+    cli_path, gui_path = tmp_path / "cli.csv", tmp_path / "gui.csv"
+    args = [str(root), "--output", settings.output_dir, "--report", str(cli_path)]
+    assert cli.main(args + (["--strict-json-match"] if strict else [])) == (1 if strict else 0)
+    rows = pipeline.run(support.build_options(settings, "exiftool"))
+    report.save_report(rows, gui_path)
+    def read(path):
+        with path.open(encoding="utf-8-sig", newline="") as f:
+            return [{k: v for k, v in r.items() if k not in {"run_id", "run_started_at"}}
+                    for r in csv.DictReader(f)]
+    assert read(cli_path) == read(gui_path)
+    assert not Path(settings.output_dir).exists()

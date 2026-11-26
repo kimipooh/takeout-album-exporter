@@ -57,6 +57,8 @@ class GuiSettings:
     report_path: str = ""
     report_format: str = "csv"
     verbose: bool = True
+    strict_json_match: bool = False
+    overwrite_report: bool = False
 
 
 def app_version() -> str:
@@ -160,9 +162,13 @@ def validate_settings(settings: GuiSettings) -> None:
 
     if settings.write_report:
         if not settings.report_path.strip():
-            raise GuiValidationError("Report path is required when saving an audit report.")
+            raise GuiValidationError("Report path is required when saving a detailed report.")
         report_path = _resolve_user_path(settings.report_path)
         _require_creatable_parent(report_path.parent, "Report folder cannot be created")
+        try:
+            report.validate_report_path(report_path, build_options(settings, "exiftool"))
+        except (ValueError, OSError) as exc:
+            raise GuiValidationError(str(exc)) from exc
 
 
 def build_options(settings: GuiSettings, exiftool_path: str) -> Options:
@@ -176,20 +182,43 @@ def build_options(settings: GuiSettings, exiftool_path: str) -> Options:
         exiftool_path=exiftool_path,
         overwrite_output=settings.overwrite_output,
         move_json=None,
+        strict_json_match=settings.strict_json_match,
     )
 
 
+def report_needs_confirmation(settings: GuiSettings) -> bool:
+    """Read-only overwrite decision, after shared path validation."""
+    if not settings.write_report:
+        return False
+    try:
+        path = report.validate_report_path(_resolve_user_path(settings.report_path),
+                                           build_options(settings, "exiftool"))
+    except (ValueError, OSError) as exc:
+        raise GuiValidationError(str(exc)) from exc
+    return path.exists()
+
+
+def approve_report_overwrite(settings: GuiSettings, approved: bool) -> bool:
+    """Return whether Start may proceed, keeping a declined run untouched."""
+    if report_needs_confirmation(settings):
+        if not approved:
+            return False
+        settings.overwrite_report = True
+    return True
+
+
 def summary_lines(rows: Sequence[dict], apply: bool) -> List[str]:
-    """Mirror the CLI summary block using report.summarize()."""
-    counts = report.summarize(rows)
-    lines = [f"processed {len(rows)} files" + ("" if apply else " (dry-run)")]
-    lines.extend(f"  {status}: {count}" for status, count in sorted(counts.items()))
-    return lines
+    """Present shared result/review counts before the compatible status block."""
+    lines = report.summary_lines(rows, apply)
+    start = lines.index("results:")
+    explanation = "Changed/planned describe date operations; needs review counts unresolved decisions."
+    return lines[start:] + [explanation] + lines[:start]
 
 
 def cancelled_lines(rows: Sequence[dict]) -> List[str]:
     """Summary block for a cancelled run."""
-    return ["Processing cancelled.", f"Processed: {len(rows)} files"]
+    return ["Processing cancelled.", f"Processed: {len(rows)} files",
+            "The report contains only processed files (finalized results)."]
 
 
 def open_in_finder(path: Path) -> None:

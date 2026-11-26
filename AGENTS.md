@@ -50,7 +50,7 @@ Keep matching directory-local, evidence-based, and one-to-one.
 - Build matches by indexing from JSON sidecars rather than assigning the first filename-derived guess.
 - Treat JSON `title` as important evidence and keep NFC normalization, supplemental-metadata suffix handling, truncation handling, duplicate suffix handling, and case-sensitive-first comparison.
 - One JSON may match at most one media file and one media file may receive at most one JSON.
-- If the best candidate is not unique or the 1:1 constraint fails, report `AMBIGUOUS_JSON` and perform no write or JSON move.
+- If the best candidate is not unique or the 1:1 constraint fails, strict mode reports `AMBIGUOUS_JSON` without date changes. Normal mode may set only mtime from the file's trustworthy capture datetime plus supported timezone evidence. Never write embedded metadata from or move an ambiguous JSON, and never use ambiguous outcomes as sibling-inference evidence.
 - Do not classify album metadata as a media sidecar. A media sidecar requires a non-empty `title` and a usable `photoTakenTime` or `creationTime`; capture-time selection still uses `photoTakenTime` only.
 - Never assign a weak or guessed JSON merely to increase the match rate.
 
@@ -60,7 +60,7 @@ Keep matching directory-local, evidence-based, and one-to-one.
 - Make only the smallest changes necessary for the explicit request.
 - Do not perform broad refactors, redesign the applier architecture, remove existing features, or add adjacent features without authorization.
 - Do not delete, replace, weaken, or skip existing tests to make a change pass. Add focused regression tests for new behavior.
-- Keep dry-run as the default. Without `--apply`, no media, metadata, `mtime`, JSON, output directory, or other filesystem state may be changed.
+- Keep dry-run as the default. Without `--apply`, no media, metadata, `mtime`, JSON, output directory, or other filesystem state may be changed, except an explicitly requested detailed report.
 - Keep copy mode non-destructive to its input. In-place behavior always requires explicit `--in-place`; real mutation additionally requires `--apply`.
 
 ## ExifTool safety

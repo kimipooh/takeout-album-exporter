@@ -35,6 +35,7 @@ class PhotoDateRestoreApp:
         self.verbose = tk.BooleanVar(value=True)
         self.timezone = tk.StringVar()
         self.overwrite_output = tk.BooleanVar(value=False)
+        self.strict_json_match = tk.BooleanVar(value=False)
         self.write_report = tk.BooleanVar(value=False)
         self.report_path = tk.StringVar()
         self.report_format = tk.StringVar(value="csv")
@@ -67,7 +68,7 @@ class PhotoDateRestoreApp:
         options.grid(row=2, column=0, columnspan=3, sticky="ew", pady=(8, 8))
         options.columnconfigure(1, weight=1)
         ttk.Checkbutton(
-            options, text="Dry run (analyze only, write nothing)", variable=self.dry_run
+            options, text="Dry run (only the requested report is saved)", variable=self.dry_run
         ).grid(row=0, column=0, columnspan=3, sticky="w", pady=2)
         ttk.Checkbutton(
             options, text="Verbose output (show each processed file)", variable=self.verbose
@@ -78,7 +79,7 @@ class PhotoDateRestoreApp:
             options, text="Overwrite existing files in output folder", variable=self.overwrite_output
         ).grid(row=3, column=0, columnspan=3, sticky="w", pady=2)
         ttk.Checkbutton(
-            options, text="Save audit report", variable=self.write_report,
+            options, text="Save detailed report", variable=self.write_report,
             command=self._set_report_widgets_state,
         ).grid(row=4, column=0, sticky="w", pady=2)
         self.report_entry = ttk.Entry(options, textvariable=self.report_path)
@@ -89,6 +90,11 @@ class PhotoDateRestoreApp:
             options, textvariable=self.report_format, values=("csv", "jsonl"), state="readonly", width=8,
         )
         self.report_format_box.grid(row=4, column=3, padx=(8, 0), pady=2)
+
+        ttk.Checkbutton(
+            options, text="Don't change dates when the JSON match is not unique (strict)",
+            variable=self.strict_json_match,
+        ).grid(row=5, column=0, columnspan=4, sticky="w", pady=2)
 
         buttons = ttk.Frame(container)
         buttons.grid(row=3, column=0, columnspan=3, sticky="w", pady=(0, 8))
@@ -117,6 +123,7 @@ class PhotoDateRestoreApp:
             verbose=self.verbose.get(),
             timezone=self.timezone.get(),
             overwrite_output=self.overwrite_output.get(),
+            strict_json_match=self.strict_json_match.get(),
             write_report=self.write_report.get(),
             report_path=self.report_path.get(),
             report_format=self.report_format.get(),
@@ -190,6 +197,11 @@ class PhotoDateRestoreApp:
         settings = self._settings()
         try:
             support.validate_settings(settings)
+            if support.report_needs_confirmation(settings):
+                approved = messagebox.askyesno("Replace existing report?", settings.report_path)
+                if not support.approve_report_overwrite(settings, approved):
+                    self.start_button.configure(state="normal")
+                    return
         except support.GuiValidationError as exc:
             messagebox.showerror("Invalid settings", str(exc))
             self.start_button.configure(state="normal")
@@ -206,6 +218,7 @@ class PhotoDateRestoreApp:
         self.cancel_event = threading.Event()
         self.cancel_button.configure(state="normal")
         self._append_log("Mode: " + ("DRY RUN" if settings.dry_run else "APPLY"))
+        self._append_log("JSON match mode: " + ("strict" if settings.strict_json_match else "normal"))
         self._append_log(f"Input: {settings.input_dir}")
         self._append_log(f"Output: {settings.output_dir}")
         self._append_log(f"Timezone: {settings.timezone.strip() or '(none)'}")
@@ -251,13 +264,22 @@ class PhotoDateRestoreApp:
                 ),
                 cancel_event=cancel_event,
             )
-            if settings.write_report:
-                report.write_report(
-                    rows, support._resolve_user_path(settings.report_path), fmt=settings.report_format,
-                )
-            self.events.put(("done", rows))
         except BaseException:
             self.events.put(("error", traceback.format_exc()))
+            return
+        report_error = None
+        if settings.write_report:
+            try:
+                report.save_report(
+                    rows, support._resolve_user_path(settings.report_path), fmt=settings.report_format,
+                    overwrite=settings.overwrite_report,
+                )
+            except Exception as exc:
+                report_error = str(exc)
+        self.events.put(("done", rows))
+        if settings.write_report:
+            self.events.put(("report_error", report_error) if report_error is not None else
+                            ("report_saved", settings.report_path))
 
     def _drain_queue(self) -> None:
         try:
@@ -289,6 +311,12 @@ class PhotoDateRestoreApp:
                     self._append_log(event[1])
                 elif kind == "done":
                     self._finish_success(event[1])
+                elif kind == "report_saved":
+                    self._append_log(f"Report written: {event[1]}")
+                elif kind == "report_error":
+                    message = f"Report was not saved: {event[1]}. Media processing results above are unaffected."
+                    self._append_log(message)
+                    messagebox.showerror("Report was not saved", message)
                 elif kind == "error":
                     self._finish_error(event[1])
         except queue.Empty:
@@ -325,8 +353,6 @@ class PhotoDateRestoreApp:
         )
         for line in lines:
             self._append_log(line)
-        if settings.write_report:
-            self._append_log(f"Report written: {settings.report_path}")
         self.status.set("Processing cancelled." if cancelled else "Processing completed.")
         self._reset_controls()
         self.open_output_button.configure(state="normal")
