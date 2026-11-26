@@ -33,14 +33,16 @@ photo.jpg.supplemental-metadata.json
 
 本ツールは同じディレクトリ内の JSON を一意に対応付け、既存の有効な撮影日時は上書きしません。一意に対応した JSON の `photoTakenTime` と十分な timezone 根拠がある場合は撮影日時を復元し、JPEG/TIFF には `DateTimeOriginal` / `CreateDate` を書きます。元々 EXIF がない JPEG/TIFF では新しい EXIF metadata block が作成される場合があります。timezone を確定できない場合は推測で撮影日時 metadata を書かず、`mtime` のみを修復します。JSON の `creationTime` は撮影日時に使いません。
 
+ファイルシステムの `mtime` はファイルの更新時刻で、EXIF/XMP の撮影日時はファイル内のメタデータです。HEIC/HEIF や動画は、日時を復元できる場合も `mtime` のみを設定し、埋め込みメタデータは書き込みません。
+
 
 ## v1.2.0: 通常／strict モードと詳細レポート
 
-通常モードが新しい既定です。JSON 対応が曖昧なら常に停止した v1.1.0 から動作が変わります。CLI の `--strict-json-match`、GUI の `Don't change dates when the JSON match is not unique (strict)`（既定 OFF）で従来の停止動作を選べます。
+通常モードが新しい既定です。JSON 対応が曖昧なら常に停止した v1.1.0 から動作が変わります。CLI の `--strict-json-match`、GUI の `Don't change dates when the JSON match is not unique (strict)`（既定 OFF）で strict モードを選ぶと、JSON の対応が曖昧なファイルを `AMBIGUOUS_JSON` として報告し、埋め込みメタデータと `mtime` の日時修復をスキップします。
 
 | 状況 | 通常モード | strict モード |
 | --- | --- | --- |
-| JSON が一意 | v1.1.0 の動作を維持 | 同じ |
+| JSON が一意 | 一意対応時の通常の判定 | 同じ |
 | JSON なし | 変更なし（`NO_JSON`） | 同じ |
 | 曖昧な JSON ＋ EXIF 撮影日時 ＋ 明示 offset / GPS / 安全な siblings / `--timezone` | ファイル自身の根拠で mtime 設定。JSON 保持、注意を記録 | 変更なし、要確認 |
 | 曖昧な JSON ＋ EXIF、timezone 根拠なし | 変更なし、要確認（`TIMEZONE_UNRESOLVED`） | 変更なし |
@@ -50,9 +52,9 @@ photo.jpg.supplemental-metadata.json
 
 撮影日時、timezone 根拠、JSON 対応は独立に判断します。曖昧な経路では埋め込み metadata を一切書かず、JSON を移動せず、他ファイルへの sibling 推定根拠にも使いません。`NO_JSON` の動作は両モードとも不変です。
 
-曖昧な経路の offset 優先順は `EXPLICIT` → `GPS` → `INFERRED` → `CLI`。明示 offset は `EXIF:DateTimeOriginal` に属する `OffsetTimeOriginal` だけを使います。EXPLICIT と GPS が矛盾すれば `EVIDENCE_CONFLICT` で停止します。一意に対応した siblings 3件以上の整合した根拠だけを推定に使います。`--timezone` は撮影日のローカル時刻で評価し、DST 重複・欠落時刻はそれぞれ `DST_AMBIGUOUS` / `DST_NONEXISTENT` で要確認です。より強い根拠で解決済みなら、その根拠を保持し CLI timezone との差を `TIMEZONE_ARG_DIFFERS` に記録します。端末の timezone は使用しません。`EXIF:ModifyDate` しかない曖昧ケースは低信頼のため変更せず、通常モードでは `LOW_CONFIDENCE_CAPTURE_DATETIME` を記録します（一意対応時の ModifyDate 動作は不変）。
+曖昧な経路の offset 優先順は `EXPLICIT` → `GPS` → `INFERRED` → `CLI`。明示 offset は `EXIF:DateTimeOriginal` に属する `OffsetTimeOriginal` だけを使います。EXPLICIT と GPS が矛盾すれば `EVIDENCE_CONFLICT` で停止します。一意に対応した siblings 3件以上の整合した根拠だけを推定に使います。`--timezone` は撮影日のローカル時刻で評価し、DST 重複・欠落時刻はそれぞれ `DST_AMBIGUOUS` / `DST_NONEXISTENT` で要確認です。より強い根拠で解決済みなら、その根拠を保持し、CLI timezone が異なる場合や DST のため解決できない場合は `TIMEZONE_ARG_DIFFERS` に記録します。端末の timezone は使用しません。`EXIF:ModifyDate` しかない曖昧ケースは低信頼のため変更せず、通常モードでは `LOW_CONFIDENCE_CAPTURE_DATETIME` を記録します（一意対応時の ModifyDate 動作は不変）。
 
-GUI で詳細を保存するには `Save detailed report`（既定 OFF）を有効にし、既存の `Select...` で保存先を選びます。既定は CSV、JSONL も選べます。CLI は `--report PATH`（形式は `--report-format csv|jsonl` でも指定可能）です。dry-run でも明示指定した report とその親フォルダは作成できます。OUTPUT 内に保存する場合は OUTPUT も親フォルダとして作成されます。メディアと sidecar JSON は変更しません。
+GUI で詳細を保存するには `Save detailed report`（既定 OFF）を有効にし、既存の `Select...` で保存先を選びます。既定は CSV、JSONL も選べます。CLI は `--report PATH`（形式は `--report-format csv|jsonl` でも指定可能）です。CSV は既定で UTF-8 BOM 付きです。CLI の `--csv-no-bom` で BOM を省略できます。GUI の CSV は BOM 付きで保存されます。dry-run でも明示指定した report とその親フォルダは作成できます。OUTPUT 内に保存する場合は OUTPUT も親フォルダとして作成されます。メディアと sidecar JSON は変更しません。
 
 保存先は INPUT 内、保護対象 `sources/` 内、`--move-json` 退避先内、既存ディレクトリ・特殊ファイル、メディア拡張子・`.json` を拒否します。symlink 解決後にも確認します。OUTPUT 内は許可されます。既存 report は黙って上書きしません。CLI は `--overwrite-report`、または TTY での `[y/N]` 確認が必要です。非対話では未許可の既存 report を処理前に拒否します。GUI は Start 前の `Replace existing report?` で確認し、No なら処理しません。保存失敗は写真処理と分けて表示し、完了結果を保持して再処理しません（CLI 終了コード 4）。Cancel 後の report は処理済みの確定行だけを含むとログに表示します。
 
@@ -64,7 +66,7 @@ CLI の従来の先頭行・status 別行は維持し、続けて `results:`（c
 
 - Google フォトの写真・動画について、sidecar JSON と既存 EXIF/XMP を照合して撮影日時と filesystem `mtime` を復元（JPEG/TIFF は十分な根拠があれば欠けた EXIF 撮影日時を追加し、元々 EXIF がない場合は新しい EXIF metadata block が作成される場合あり）
 - dry-run が既定。実際の書き込みは `--apply` を明示したときだけ
-- 元データを変更しない copy mode 主体（GUI は copy mode 専用）
+- 元データを変更しない copy mode 主体（GUI は copy mode 専用）。日時を変更しないコピーは入力の `mtime` を引き継ぎます。apply 時の詳細レポートの `new_mtime` には、コピー先の実際の `mtime` を記録します。
 - 逐次出力（verbose）でファイルごとの処理結果を利用者向けの説明として表示
 - 監査 report（CSV / JSONL）に内部 status を保存
 - 根拠のある timezone だけを使う安全側の timezone 処理

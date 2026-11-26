@@ -10,7 +10,7 @@ import io
 import os
 import shutil
 import tempfile
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Callable, Dict, List, Optional
@@ -499,7 +499,8 @@ def _build_row(dir_path: Path, opts: Options, ctx: dict, decision: Optional[Deci
         return row
 
     if file_type.upper() not in SUPPORTED_WRITE_TYPES and decision.planned_metadata_action == "WRITE":
-        row["planned_metadata_action"] = "SKIP_TIMEZONE_REQUIRED"  # reuse: skip, format unsupported
+        decision = replace(decision, planned_metadata_action="SKIP_TIMEZONE_REQUIRED")
+        row["planned_metadata_action"] = decision.planned_metadata_action
         row["message"] = (row["message"] + "; " if row["message"] else "") + f"UNSUPPORTED_FORMAT_FOR_METADATA({file_type})"
 
     try:
@@ -673,12 +674,13 @@ def _format_offset(seconds: int) -> str:
 
 def _finalize_no_action(row: dict, path: Path, opts: Options) -> None:
     row["new_mtime"] = row["old_mtime"]
-    if opts.output is not None:
+    if opts.output is not None and opts.apply:
         dest = _dest_path(row, opts)
-        if opts.apply:
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            if not dest.exists() or opts.overwrite_output:
-                shutil.copyfile(path, dest)
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        if not dest.exists() or opts.overwrite_output:
+            shutil.copyfile(path, dest)
+            fsdates.preserve_mtime(path, dest)
+        row["new_mtime"] = fsdates.get_mtime(dest).isoformat()
 
 
 def _dest_path(row: dict, opts: Options) -> Path:
@@ -762,6 +764,9 @@ def _apply(row: dict, source_path: Path, decision: Decision, file_type: str, opt
         row["mtime_result"] = "DONE"
         row["applied_mtime"] = fsdates.get_mtime(target).isoformat()
         row["new_mtime"] = decision.mtime_datetime.isoformat()
+    elif not opts.in_place:
+        fsdates.preserve_mtime(source_path, target)
+        row["new_mtime"] = fsdates.get_mtime(target).isoformat()
     else:
         row["new_mtime"] = row["old_mtime"]
 

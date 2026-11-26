@@ -24,3 +24,8 @@ def mtime_matches(path: Path, target_utc: datetime, tolerance: float = MTIME_TOL
 def set_mtime(path: Path, target_utc: datetime) -> None:
     ts = target_utc.timestamp()
     os.utime(path, (ts, ts))
+
+
+def preserve_mtime(source: Path, target: Path) -> None:
+    """Carry the source mtime to a copy at filesystem precision."""
+    os.utime(target, ns=(target.stat().st_atime_ns, source.stat().st_mtime_ns))

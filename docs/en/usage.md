@@ -17,6 +17,8 @@ Any command without `--apply` is a dry run. It changes no media, EXIF/XMP, media
 
 The tool does not use JSON `creationTime` or filenames as capture times, and it does not guess a timezone without evidence. When timezone is unknown, it may still repair only `mtime` from the UTC instant in JSON `photoTakenTime`.
 
+Filesystem `mtime` is the file's modification time. EXIF/XMP capture datetime is embedded metadata. On HEIC/HEIF and video, date restoration sets only `mtime` and leaves embedded metadata untouched.
+
 ## 2. Installation (from the beginning, macOS primary example)
 
 Run every command below **at the repository root**. First move there.
@@ -153,10 +155,11 @@ python -m photo_date_restore INPUT (--output DIR | --in-place) [OPTIONS]
 
 - It does not change the original input data.
 - With `--apply`, it creates repaired media copies in another directory, preserving input-relative paths.
+- A media copy with no planned date change keeps the input `mtime`. On apply, the detailed report records the output copy's actual `mtime` in `new_mtime`.
 - In a dry run, no output media are created. OUTPUT is created only if needed as a parent directory of the requested report.
 - Copy mode does not copy sidecar JSON to output.
 
-Choose this mode to protect the original Takeout. With apply, media that cannot be repaired because of a conflict and similar conditions may still be copied unchanged. Different existing output produces `OUTPUT_EXISTS` by default and is not overwritten.
+Choose this mode to protect the original Takeout. With apply, media that cannot be repaired because of a conflict and similar conditions may still be copied unchanged. If existing output differs from the planned date restoration, the default result is `OUTPUT_EXISTS`. When a media item has no planned date change and its existing output is kept, the report retains the original decision status and records the existing output's actual mtime.
 
 | Option | Role |
 | --- | --- |
@@ -261,7 +264,7 @@ Look at **`result` and `needs_review` first, then `status`**. Then inspect the e
 | `difference_seconds` | EXIF/JSON difference; `32400` is nine hours |
 | `planned_metadata_action` | For example `WRITE`, `SKIP_TIMEZONE_REQUIRED`, or `NONE` |
 | `planned_mtime_action` | `SET` means apply will set `mtime` |
-| `new_mtime` | UTC absolute instant that apply would set |
+| `new_mtime` | Planned UTC instant in dry-run. On apply, the actual output `mtime` for a copy with no date change |
 
 In a dry run, focus on `planned_*` and `new_mtime`. A `.csv` report defaults to UTF-8 with BOM; a `.jsonl` report is JSONL.
 
@@ -366,7 +369,7 @@ python -m photo_date_restore \
   --apply
 ```
 
-- Only the uniquely matched sidecar of a fully successful media result is archived.
+- Only the uniquely matched sidecar of a fully successful media result is archived. HEIC/HEIF and video with a resolved timezone are eligible when the applicable `mtime` operation succeeds.
 - Conflict, `ERROR`, `AMBIGUOUS_JSON`, `JSON_TIME_MTIME_ONLY`, and similar results do not move JSON.
 - The archive preserves INPUT-relative paths and creates `_sidecar_index.csv`.
 - JSON is not deleted. Rescanning INPUT after archiving returns `NO_JSON` because the sidecar is no longer there.
@@ -428,11 +431,11 @@ This is normal in a dry run. After reviewing the report, add `--apply` to the sa
 
 ## v1.2.0: normal/strict modes and detailed reports
 
-Normal mode is the new default. This changes v1.1.0, which always stopped date changes for ambiguous JSON matches. CLI `--strict-json-match` or GUI `Don't change dates when the JSON match is not unique (strict)` (default OFF) restores that stop behavior.
+Normal mode is the new default. This changes v1.1.0, which always stopped date changes for ambiguous JSON matches. CLI `--strict-json-match` or GUI `Don't change dates when the JSON match is not unique (strict)` (default OFF) enables strict mode, which reports ambiguous JSON matches as `AMBIGUOUS_JSON` and skips date restoration for both embedded metadata and `mtime`.
 
 | Situation | Normal | Strict |
 | --- | --- | --- |
-| Unique JSON | Unchanged v1.1.0 behavior | Same |
+| Unique JSON | Standard unique-match rules | Same |
 | No JSON | Unchanged, no date change (`NO_JSON`) | Same |
 | Ambiguous JSON + EXIF capture date + explicit offset / GPS / safe siblings / `--timezone` | Set mtime from file evidence; keep JSON and record a note | No change, needs review |
 | Ambiguous JSON + EXIF, no timezone evidence | No change, needs review (`TIMEZONE_UNRESOLVED`) | No change |
@@ -444,7 +447,7 @@ Capture datetime, timezone evidence, and JSON matching are judged separately. Th
 
 Offset priority in the ambiguous path is `EXPLICIT` → `GPS` → `INFERRED` → `CLI`. An explicit offset is used only for `EXIF:DateTimeOriginal` with its own `OffsetTimeOriginal`. Conflicting EXPLICIT and GPS evidence stops with `EVIDENCE_CONFLICT`. Sibling inference uses at least three consistent, uniquely matched witnesses. `--timezone` is evaluated at the capture wall-clock time: repeated/non-existent DST times need review with `DST_AMBIGUOUS` / `DST_NONEXISTENT`. When stronger evidence already resolves the instant, it is retained and a differing or DST-unresolved CLI timezone is recorded as `TIMEZONE_ARG_DIFFERS`. Machine timezone is never used. An ambiguous file with only fallback `EXIF:ModifyDate` remains unchanged as low confidence; normal mode reports `LOW_CONFIDENCE_CAPTURE_DATETIME`. Unique-match ModifyDate behavior is unchanged.
 
-To save details in the GUI, enable `Save detailed report` (default OFF) and choose a path with the existing `Select...` button. CSV is the default; JSONL remains selectable. CLI uses `--report PATH`, optionally `--report-format csv|jsonl`. A dry run can save an explicitly requested report and create its parent directories, including OUTPUT if the report is saved there. Media and sidecar JSON stay untouched.
+To save details in the GUI, enable `Save detailed report` (default OFF) and choose a path with the existing `Select...` button. CSV is the default; JSONL remains selectable. CLI uses `--report PATH`, optionally `--report-format csv|jsonl`. CSV defaults to UTF-8 with a BOM. The CLI's `--csv-no-bom` option omits it. The GUI saves CSV with a BOM. A dry run can save an explicitly requested report and create its parent directories, including OUTPUT if the report is saved there. Media and sidecar JSON stay untouched.
 
 Report paths inside INPUT, protected `sources/`, or the `--move-json` destination are rejected, as are existing directories/special files and media or `.json` extensions. Checks resolve symlinks. Paths inside OUTPUT are allowed. The GUI also checks before Start that the report's parent directory exists or can be created. On the CLI, inability to create that directory is reported as a save failure after processing. Existing reports are never silently overwritten: CLI needs `--overwrite-report` or a TTY `[y/N]` prompt; non-interactive unapproved replacement is rejected before processing. GUI asks `Replace existing report?` before Start; No cancels starting. Report-save failure is shown separately, retaining media results without rerunning processing (CLI exit 4). On Cancel, the log says the report contains only processed files with finalized rows.
 
