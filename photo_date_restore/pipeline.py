@@ -673,12 +673,13 @@ def _format_offset(seconds: int) -> str:
 
 def _finalize_no_action(row: dict, path: Path, opts: Options) -> None:
     row["new_mtime"] = row["old_mtime"]
-    if opts.output is not None:
+    if opts.output is not None and opts.apply:
         dest = _dest_path(row, opts)
-        if opts.apply:
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            if not dest.exists() or opts.overwrite_output:
-                shutil.copyfile(path, dest)
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        if not dest.exists() or opts.overwrite_output:
+            shutil.copyfile(path, dest)
+            fsdates.preserve_mtime(path, dest)
+        row["new_mtime"] = fsdates.get_mtime(dest).isoformat()
 
 
 def _dest_path(row: dict, opts: Options) -> Path:
@@ -762,6 +763,9 @@ def _apply(row: dict, source_path: Path, decision: Decision, file_type: str, opt
         row["mtime_result"] = "DONE"
         row["applied_mtime"] = fsdates.get_mtime(target).isoformat()
         row["new_mtime"] = decision.mtime_datetime.isoformat()
+    elif not opts.in_place:
+        fsdates.preserve_mtime(source_path, target)
+        row["new_mtime"] = fsdates.get_mtime(target).isoformat()
     else:
         row["new_mtime"] = row["old_mtime"]
 
