@@ -19,7 +19,7 @@ from . import exiftool_client as et
 from . import fsdates
 from . import jsonmeta
 from . import metaread
-from .decide import decide, decide_ambiguous
+from .decide import decide, decide_ambiguous, decide_no_json
 from .mediawrite import SUPPORTED_WRITE_TYPES, write_media_datetime
 from .models import Decision, JsonMatchTier, SidecarInfo, Status, TzSource
 from .sidecar import make_candidate, match_all
@@ -350,7 +350,7 @@ def _decide_all(
         if ctx["sidecar_errors"]:
             result[name] = None
         elif outcome.tier == JsonMatchTier.NONE:
-            result[name] = None
+            result[name] = None  # Unmatched media cannot contribute sibling evidence.
         elif outcome.sidecar_ref is None:
             result[name] = None  # Never let ambiguous media become sibling witnesses.
         else:
@@ -395,7 +395,15 @@ def _redecide_with_siblings(
         if cancel_event is not None and cancel_event.is_set():
             return None
         ctx = ctx_by_name[name]
-        if not ctx["sidecar_errors"] and ctx["outcome"].candidate_refs and ctx["outcome"].sidecar_ref is None:
+        outcome = ctx["outcome"]
+        if ctx["sidecar_errors"]:
+            continue
+        if outcome.tier == JsonMatchTier.NONE:
+            final[name] = decide_no_json(
+                ctx["existing"], gps_utc=ctx["gps_utc"], explicit_offset_seconds=ctx["explicit_offset"],
+                timezone_name=opts.timezone, tz_tolerance=opts.tz_tolerance, strict=opts.strict_json_match,
+            )
+        elif outcome.candidate_refs and outcome.sidecar_ref is None:
             final[name] = decide_ambiguous(
                 ctx["existing"], ctx["candidate_sidecars"],
                 gps_utc=ctx["gps_utc"], explicit_offset_seconds=ctx["explicit_offset"],
@@ -471,11 +479,6 @@ def _build_row(dir_path: Path, opts: Options, ctx: dict, decision: Optional[Deci
         _handle_json_move(row, sidecar, opts)
         return row
 
-    if outcome.tier == JsonMatchTier.NONE:
-        row["status"] = Status.NO_JSON.value
-        _finalize_no_action(row, path, opts)
-        _handle_json_move(row, sidecar, opts)
-        return row
     assert decision is not None
     row["difference_seconds"] = decision.difference_seconds if decision.difference_seconds is not None else ""
     row["implied_offset_seconds"] = decision.implied_offset_seconds if decision.implied_offset_seconds is not None else ""
@@ -490,10 +493,10 @@ def _build_row(dir_path: Path, opts: Options, ctx: dict, decision: Optional[Deci
     row["planned_mtime_action"] = decision.planned_mtime_action
     row["status"] = decision.status.value
     row["message"] = decision.message
-    if outcome.sidecar_ref is None:
+    if outcome.candidate_refs and outcome.sidecar_ref is None:
         row["message"] = f"{outcome.candidate_count} 件の JSON 候補が同点でした"
 
-    if decision.status in (Status.NO_DATE, Status.EXIF_JSON_CONFLICT, Status.AMBIGUOUS_JSON):
+    if decision.status in (Status.NO_JSON, Status.NO_DATE, Status.EXIF_JSON_CONFLICT, Status.AMBIGUOUS_JSON):
         _finalize_no_action(row, path, opts)
         _handle_json_move(row, sidecar, opts)
         return row
@@ -786,12 +789,16 @@ def _complete_result_fields(row: dict, ctx: dict, decision: Optional[Decision], 
                                                    ";".join(name for name, _ in ctx["sidecar_errors"])]))
     status = row["status"]
     review = status in {"AMBIGUOUS_JSON", "EXIF_JSON_CONFLICT", "NO_DATE"}
-    row["needs_review"] = "TRUE" if review else "FALSE"
     row["review_reason"] = decision.review_reason if decision else ""
     if status == "EXIF_JSON_CONFLICT":
         row["review_reason"] = "JSON_EXIF_CONFLICT"
     elif status == "NO_DATE":
         row["review_reason"] = "NO_DATE"
+    if status == "NO_JSON":
+        review = row["review_reason"] not in {
+            "", "STRICT_JSON_MATCH", "NO_CAPTURE_DATETIME", "LOW_CONFIDENCE_CAPTURE_DATETIME",
+        }
+    row["needs_review"] = "TRUE" if review else "FALSE"
     row["notes"] = decision.notes if decision else ""
     row["datetime_consistency"] = decision.datetime_consistency if decision else "NOT_COMPARABLE"
     row["capture_datetime_utc"] = ""
@@ -822,7 +829,7 @@ def _complete_result_fields(row: dict, ctx: dict, decision: Optional[Decision], 
             row["capture_datetime_basis"] = basis
         if decision.planned_mtime_action == "SET" and decision.mtime_datetime:
             row["planned_mtime"] = decision.mtime_datetime.isoformat()
-            row["mtime_basis"] = "FILE_EVIDENCE" if state in {"SHARED", "MULTIPLE_CANDIDATES"} else "JSON_PHOTO_TAKEN_TIME"
+            row["mtime_basis"] = "JSON_PHOTO_TAKEN_TIME" if state == "UNIQUE" else "FILE_EVIDENCE"
     error = status in {"ERROR", "VERIFY_FAILED"}
     no_change = status == "NO_CHANGE"
     blocked = review or status in {"NO_JSON", "OUTPUT_EXISTS", "UNSUPPORTED", "SKIPPED"} or error
@@ -838,7 +845,7 @@ def _complete_result_fields(row: dict, ctx: dict, decision: Optional[Decision], 
                      "PLANNED" if "PLANNED" in operations else "NOT_NEEDED" if no_change or status == "OK_EXIF" else "UNCHANGED")
     from .report import describe_status
 
-    row["explanation"] = describe_status(status) + "."
+    row["explanation"] = describe_status(status, row["review_reason"], row["mtime_result"]) + "."
     if state in {"SHARED", "MULTIPLE_CANDIDATES"}:
         if row["capture_datetime_basis"]:
             verb = ("Would update the file date" if row["mtime_result"] == "PLANNED" else

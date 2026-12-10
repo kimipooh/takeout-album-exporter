@@ -21,7 +21,7 @@ def test_every_status_has_a_description_and_unknown_status_falls_back():
 
 def test_format_progress_line_uses_description_and_em_dash():
     assert format_progress_line(3, {"relative_path": "album/photo.jpg", "status": "NO_JSON"}) == (
-        "[3] album/photo.jpg — Skipped: no Google metadata found for this file"
+        "[3] album/photo.jpg — Left unchanged: no matching JSON"
     )
 
 

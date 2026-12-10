@@ -2,7 +2,7 @@
 
 English: [README.md](README.md)
 
-Version 1.2.0 / MIT License / <https://github.com/kimipooh/takeout-album-exporter>
+Version 1.3.0 / MIT License / <https://github.com/kimipooh/takeout-album-exporter>
 
 Google Photos Takeout から書き出した写真・動画について、Google の JSON メタデータと既存の EXIF/XMP 情報を参照し、欠けた撮影日時と filesystem `mtime` を安全に復元・調整する Python CLI ツールです。macOS 向けには、同じ機能を GUI から利用できる Apple Silicon 版 `Photo Date Restore.app` も提供しています。
 
@@ -36,21 +36,34 @@ photo.jpg.supplemental-metadata.json
 ファイルシステムの `mtime` はファイルの更新時刻で、EXIF/XMP の撮影日時はファイル内のメタデータです。HEIC/HEIF や動画は、日時を復元できる場合も `mtime` のみを設定し、埋め込みメタデータは書き込みません。
 
 
+## v1.3.0 の JSON なしファイルの mtime 復元
+
+既定の通常モードでは、対応する JSON がなくても、信頼できる埋め込み撮影日時と timezone の根拠が揃えば `mtime` のみを復元します。優先順位は `EXIF:DateTimeOriginal` に対応する有効な `OffsetTimeOriginal`、GPS 由来 offset、明示した timezone の順です。撮影地の timezone が分かる場合は CLI の `--timezone Asia/Tokyo` や GUI の `Timezone` で指定できます。明示指定とファイル側の根拠が異なる場合はファイル側を優先し、`TIMEZONE_ARG_DIFFERS` を記録します。同じフォルダ内の他ファイルとの時差推定には参加せず、推定された時差も使いません。埋め込みメタデータと JSON はそのまま保持します。
+
+CLI の `--strict-json-match` と GUI の `Require a unique JSON match to change dates`（既定 OFF）は、日時を変更する条件として有効なメディア用 JSON との一意対応を求めます。strict モードで JSON がないファイルをコピーする場合は、入力の `mtime` を保持します。
+
+| status | `review_reason` | 結果 |
+| --- | --- | --- |
+| `EXIF_TZ_RESOLVED_NO_JSON` | 空欄 | `mtime` のみ復元 |
+| `NO_JSON` | `TIMEZONE_UNRESOLVED`、`EVIDENCE_CONFLICT`、`DST_AMBIGUOUS`、`DST_NONEXISTENT` | 根拠不足・矛盾・DST の重複／欠落のため保留（要確認） |
+| `NO_JSON` | `NO_CAPTURE_DATETIME`、`LOW_CONFIDENCE_CAPTURE_DATETIME` | 採用できる撮影日時がないため保留 |
+| `NO_JSON` | `STRICT_JSON_MATCH` | strict の一意対応条件を満たさないため保留 |
+
 ## v1.2.0: 通常／strict モードと詳細レポート
 
-通常モードが新しい既定です。JSON 対応が曖昧なら常に停止した v1.1.0 から動作が変わります。CLI の `--strict-json-match`、GUI の `Don't change dates when the JSON match is not unique (strict)`（既定 OFF）で strict モードを選ぶと、JSON の対応が曖昧なファイルを `AMBIGUOUS_JSON` として報告し、埋め込みメタデータと `mtime` の日時修復をスキップします。
+v1.2.0 で通常モードを既定にしました。JSON 対応が曖昧なら常に停止した v1.1.0 から動作が変わります。CLI の `--strict-json-match`、GUI の `Require a unique JSON match to change dates`（既定 OFF）で strict モードを選ぶと、JSON の対応が曖昧なファイルを `AMBIGUOUS_JSON` として報告し、埋め込みメタデータと `mtime` の日時修復をスキップします。
 
 | 状況 | 通常モード | strict モード |
 | --- | --- | --- |
 | JSON が一意 | 一意対応時の通常の判定 | 同じ |
-| JSON なし | 変更なし（`NO_JSON`） | 同じ |
+| JSON なし | v1.3.0 の規定を参照 | 変更なし（`NO_JSON`） |
 | 曖昧な JSON ＋ EXIF 撮影日時 ＋ 明示 offset / GPS / 安全な siblings / `--timezone` | ファイル自身の根拠で mtime 設定。JSON 保持、注意を記録 | 変更なし、要確認 |
 | 曖昧な JSON ＋ EXIF、timezone 根拠なし | 変更なし、要確認（`TIMEZONE_UNRESOLVED`） | 変更なし |
 | 曖昧な JSON ＋ EXIF、強い根拠の矛盾または DST 重複時刻 | 変更なし、要確認 | 変更なし |
 | 曖昧な JSON ＋ EXIF ＋ 根拠あり、候補 JSON 時刻と不一致 | ファイル自身の根拠で mtime 設定、`CANDIDATE_JSON_MISMATCH` を記録 | 変更なし |
 | 曖昧な JSON、EXIF 等の撮影日時なし | 変更なし（JSON だけでは補完しない） | 同じ |
 
-撮影日時、timezone 根拠、JSON 対応は独立に判断します。曖昧な経路では埋め込み metadata を一切書かず、JSON を移動せず、他ファイルへの sibling 推定根拠にも使いません。`NO_JSON` の動作は両モードとも不変です。
+撮影日時、timezone 根拠、JSON 対応は独立に判断します。曖昧な経路では埋め込み metadata を一切書かず、JSON を移動せず、他ファイルへの sibling 推定根拠にも使いません。JSON なしの動作は v1.3.0 の規定を参照してください。
 
 曖昧な経路の offset 優先順は `EXPLICIT` → `GPS` → `INFERRED` → `CLI`。明示 offset は `EXIF:DateTimeOriginal` に属する `OffsetTimeOriginal` だけを使います。EXPLICIT と GPS が矛盾すれば `EVIDENCE_CONFLICT` で停止します。一意に対応した siblings 3件以上の整合した根拠だけを推定に使います。`--timezone` は撮影日のローカル時刻で評価し、DST 重複・欠落時刻はそれぞれ `DST_AMBIGUOUS` / `DST_NONEXISTENT` で要確認です。より強い根拠で解決済みなら、その根拠を保持し、CLI timezone が異なる場合や DST のため解決できない場合は `TIMEZONE_ARG_DIFFERS` に記録します。端末の timezone は使用しません。`EXIF:ModifyDate` しかない曖昧ケースは低信頼のため変更せず、通常モードでは `LOW_CONFIDENCE_CAPTURE_DATETIME` を記録します（一意対応時の ModifyDate 動作は不変）。
 

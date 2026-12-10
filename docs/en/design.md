@@ -4,7 +4,7 @@
 
 - Document type: design and maintenance specification; English translation
 - Repository: `takeout-album-exporter`
-- State: v1.2.0; base design v1.0 with the 2026-11-10 addendum taking precedence
+- State: v1.3.0. The 2026-12-10 and 2026-11-10 addenda update the v1.0 base design
 - Encoding: UTF-8 without a BOM
 - Real-data investigation: 2026-08-27
 - Investigation environment: macOS (Darwin 25.6.0, APFS), ExifTool 13.55, Python 3.9.6, ffmpeg available
@@ -15,6 +15,7 @@ The Japanese document is canonical. This translation preserves its design decisi
 
 | Date | Change |
 | --- | --- |
+| 2026-12-10 | v1.3.0 mtime restoration without JSON |
 | 2026-11-10 | v1.2.0: normal/strict modes, shared results and detailed-report addendum |
 | 2026-08-27 | Initial design, including real-data investigation |
 | 2026-08-27 addendum | Removed system-local timezone as a default; excluded `creationTime` fallback from v1.0; introduced format-independent `write_media_datetime()`; split timezone-match status by evidence |
@@ -268,7 +269,7 @@ In-place requires explicit `--in-place`; mutation additionally requires `--apply
 - Maintain an append-only, UTF-8-no-BOM `_sidecar_index.csv` with media path, original sidecar path, moved sidecar path, and `MOVED` status.
 - Roll back the sidecar if index update fails where possible.
 
-After archival, rescanning the original working tree produces `NO_JSON` because its sidecars have moved. This is archival, not deletion without preservation.
+After archival, rescanning the original working tree uses the v1.3.0 rules for files without JSON because its sidecars have moved. This is archival, not deletion without preservation.
 
 ## 14. Dry-run
 
@@ -307,7 +308,8 @@ status, old_mtime, new_mtime, error, message
 | `EXIF_JSON_CONFLICT` | Unexplained difference; no repair |
 | `JSON_TIME_USED` | `photoTakenTime` used with established timezone |
 | `JSON_TIME_MTIME_ONLY` | UTC instant used for `mtime`; local metadata skipped |
-| `NO_JSON` | No uniquely matched sidecar |
+| `NO_JSON` | No match and dates left as-is (see v1.3.0 addendum) |
+| `EXIF_TZ_RESOLVED_NO_JSON` | Only `mtime` restored from file evidence without a match |
 | `NO_DATE` | No allowed capture source |
 | `AMBIGUOUS_JSON` | Non-unique match or failed 1:1 constraint |
 | `UNSUPPORTED` | Enum value; current pipeline normally reports unsupported metadata format in `message` |
@@ -330,7 +332,7 @@ The original design additionally proposed multi-encoding JSON fallback, symlink 
 
 Before writing, compare expected metadata and `mtime` with the target. If both are correct, return `NO_CHANGE` and do not call ExifTool. In copy mode the comparison is against output. Acceptance verifies a second applied copy-mode run produces 22 `NO_CHANGE` rows and unchanged output SHA-256 values.
 
-After `--move-json`, a repeat scan is expected to produce `NO_JSON`, because JSON has intentionally moved. This differs from the historical `--resume` proposal, which is not implemented.
+After `--move-json`, a repeat scan is expected to use the v1.3.0 rules for files without JSON, because JSON has intentionally moved. This differs from the historical `--resume` proposal, which is not implemented.
 
 ## 18. File formats
 
@@ -700,7 +702,7 @@ The historical layout proposed `config`, `scan`, a stay-open `exiftool` session,
 12. two same-tier JSONs for one media: ambiguous;
 13. locale-specific album metadata exclusion;
 14. JSON without both accepted time objects excluded as sidecar;
-15. no JSON: `NO_JSON`;
+15. no JSON: see the v1.3.0 addendum;
 16. extension-less media.
 
 ### H.2 Datetime and timezone cases
@@ -748,19 +750,19 @@ Current v1.0 covers the safe core of phases 1–4 but does not imply completion 
 
 ## 2026-11-10 addendum: v1.2.0 normal/strict modes and detailed reports
 
-Normal mode is the new default. This changes v1.1.0, which always stopped date changes for ambiguous JSON matches. CLI `--strict-json-match` or GUI `Don't change dates when the JSON match is not unique (strict)` (default OFF) enables strict mode, which reports ambiguous JSON matches as `AMBIGUOUS_JSON` and skips date restoration for both embedded metadata and `mtime`.
+v1.2.0 made normal mode the default. This changes v1.1.0, which always stopped date changes for ambiguous JSON matches. CLI `--strict-json-match` or GUI `Require a unique JSON match to change dates` (default OFF) enables strict mode, which reports ambiguous JSON matches as `AMBIGUOUS_JSON` and skips date restoration for both embedded metadata and `mtime`.
 
 | Situation | Normal | Strict |
 | --- | --- | --- |
 | Unique JSON | Standard unique-match rules | Same |
-| No JSON | Unchanged, no date change (`NO_JSON`) | Same |
+| No JSON | See the v1.3.0 rules | No date change (`NO_JSON`) |
 | Ambiguous JSON + EXIF capture date + explicit offset / GPS / safe siblings / `--timezone` | Set mtime from file evidence; keep JSON and record a note | No change, needs review |
 | Ambiguous JSON + EXIF, no timezone evidence | No change, needs review (`TIMEZONE_UNRESOLVED`) | No change |
 | Ambiguous JSON + EXIF, conflicting strong evidence or DST-repeated local time | No change, needs review | No change |
 | Ambiguous JSON + EXIF + evidence, candidate JSON time differs | Set mtime from file evidence; note `CANDIDATE_JSON_MISMATCH` | No change |
 | Ambiguous JSON, no EXIF or other capture date | No change; JSON alone is never used | Same |
 
-Capture datetime, timezone evidence, and JSON matching are judged separately. The ambiguous path never writes embedded metadata, never moves JSON, and never contributes sibling-inference evidence. `NO_JSON` behavior is unchanged in both modes.
+Capture datetime, timezone evidence, and JSON matching are judged separately. The ambiguous path never writes embedded metadata, never moves JSON, and never contributes sibling-inference evidence. See the v1.3.0 rules for files without JSON.
 
 Offset priority in the ambiguous path is `EXPLICIT` → `GPS` → `INFERRED` → `CLI`. An explicit offset is used only for `EXIF:DateTimeOriginal` with its own `OffsetTimeOriginal`. Conflicting EXPLICIT and GPS evidence stops with `EVIDENCE_CONFLICT`. Sibling inference uses at least three consistent, uniquely matched witnesses. `--timezone` is evaluated at the capture wall-clock time: repeated/non-existent DST times need review with `DST_AMBIGUOUS` / `DST_NONEXISTENT`. When stronger evidence already resolves the instant, it is retained and a differing or DST-unresolved CLI timezone is recorded as `TIMEZONE_ARG_DIFFERS`. Machine timezone is never used. An ambiguous file with only fallback `EXIF:ModifyDate` remains unchanged as low confidence; normal mode reports `LOW_CONFIDENCE_CAPTURE_DATETIME`. Unique-match ModifyDate behavior is unchanged.
 
@@ -787,14 +789,16 @@ The new status is `EXIF_TZ_RESOLVED_AMBIGUOUS_JSON`. All existing statuses and e
 | `planned_mtime`, `applied_mtime` | Planned value and actual applied value (actual is blank in dry-run) |
 | `mtime_result`, `metadata_result`, `json_move_result` | `PLANNED` / `DONE` / `NOT_NEEDED` / `NONE` / `SKIPPED` / `FAILED` |
 
-Review codes are `STRICT_JSON_MATCH` / `NO_CAPTURE_DATETIME` / `LOW_CONFIDENCE_CAPTURE_DATETIME` / `TIMEZONE_UNRESOLVED` / `EVIDENCE_CONFLICT` / `DST_AMBIGUOUS` / `DST_NONEXISTENT` / `JSON_EXIF_CONFLICT` / `NO_DATE`. Note codes are `JSON_MATCH_UNCONFIRMED` / `CANDIDATE_JSON_MISMATCH` / `TIMEZONE_ARG_DIFFERS` / `GPS_NOT_TZ_SHAPED`. With one candidate and unresolved timezone, a timezone-shaped clock difference only reports `OFFSET_POSSIBLE`; it permits no date change. Multiple candidates are not compared.
+Review codes are `STRICT_JSON_MATCH` / `NO_CAPTURE_DATETIME` / `LOW_CONFIDENCE_CAPTURE_DATETIME` / `TIMEZONE_UNRESOLVED` / `EVIDENCE_CONFLICT` / `DST_AMBIGUOUS` / `DST_NONEXISTENT` / `JSON_EXIF_CONFLICT` / `NO_DATE`. Note codes are `JSON_MATCH_UNCONFIRMED` / `CANDIDATE_JSON_MISMATCH` / `TIMEZONE_ARG_DIFFERS` / `GPS_NOT_TZ_SHAPED` / `CAPTURE_DATETIME_OUT_OF_RANGE`. With one candidate and unresolved timezone, a timezone-shaped clock difference only reports `OFFSET_POSSIBLE`; it permits no date change. Multiple candidates are not compared.
 
 | Status / operation outcome | `result` | `needs_review` |
 | --- | --- | --- |
 | `ERROR`, `VERIFY_FAILED` | `ERROR` | `FALSE` |
 | `AMBIGUOUS_JSON`, `EXIF_JSON_CONFLICT`, `NO_DATE` | `UNCHANGED` | `TRUE` |
 | `NO_CHANGE`, `OK_EXIF` (no operation) | `NOT_NEEDED` | `FALSE` |
-| `NO_JSON`, `OUTPUT_EXISTS`, `UNSUPPORTED`, `SKIPPED` (no operation) | `UNCHANGED` | `FALSE` |
+| `EXIF_TZ_RESOLVED_NO_JSON` | `PLANNED` / `CHANGED` | `FALSE` |
+| `NO_JSON` | `UNCHANGED` | See the v1.3.0 `review_reason` rules |
+| `OUTPUT_EXISTS`, `UNSUPPORTED`, `SKIPPED` (no operation) | `UNCHANGED` | `FALSE` |
 | `EXIF_TZ_RESOLVED_AMBIGUOUS_JSON`, `EXIF_JSON_MATCH`, `EXIF_JSON_MATCH_TZ_EXPLICIT`, `EXIF_JSON_MATCH_TZ_GPS`, `EXIF_JSON_MATCH_TZ_INFERRED`, `EXIF_JSON_POSSIBLE_TZ`, `JSON_TIME_USED`, `JSON_TIME_MTIME_ONLY` | Any `DONE` → `CHANGED`; otherwise any `PLANNED` → `PLANNED`; otherwise `UNCHANGED` | `FALSE` |
 
 Result depends on operations as well as status. Errors take priority, then `DONE`, `PLANNED`, not needed, unchanged. For example, `OK_EXIF` with a completed/planned JSON archive is `CHANGED` / `PLANNED`. An already correct rerun returns `NO_CHANGE` / `NOT_NEEDED` without unnecessary ExifTool writes.
@@ -808,3 +812,18 @@ Result depends on operations as well as status. Errors take priority, then `DONE
 | 4 | Report save failed after processing; media summary remains available and processing is not repeated |
 
 Priority is report failure 4, media error 2, review 1, then 0. Report preflight errors return 3 before processing.
+
+## 2026-12-10 addendum for v1.3.0 mtime restoration without JSON
+
+| JSON match | Normal mode | Strict mode |
+| --- | --- | --- |
+| Unique match to valid media JSON | Standard unique-match rules | Same |
+| Multiple candidates or one sidecar claimed by several files | v1.2.0 ambiguity rules | `AMBIGUOUS_JSON`, no date change |
+| No match, including weak candidates only | Restore only `mtime` if the capture date and timezone evidence suffice | `NO_JSON` with `STRICT_JSON_MATCH`, no date change |
+| Corresponding sidecar is broken or unreadable | `ERROR` with `SIDECAR_PARSE_ERROR`, no date change | Same |
+
+Use only `metaread.PRIMARY_TAGS` for capture dates. For timezone evidence, prefer a valid `OffsetTimeOriginal` associated with `EXIF:DateTimeOriginal`, followed by a GPS-derived offset and then the requested CLI `--timezone` or GUI `Timezone`. Conflicting valid explicit and GPS offsets produce `EVIDENCE_CONFLICT`. A requested timezone that differs from the resolved file evidence adds `TIMEZONE_ARG_DIFFERS`. DST overlaps and gaps produce `DST_AMBIGUOUS` and `DST_NONEXISTENT`, respectively. Invalid IANA names are rejected before processing. Files without a JSON match neither provide nor use sibling timezone evidence.
+
+Restoration reports `EXIF_TZ_RESOLVED_NO_JSON`, `json_match_state=NONE`, `planned_metadata_action=NONE`, `planned_mtime_action=SET`, and `mtime_basis=FILE_EVIDENCE`. The `capture_datetime_basis` records the tag and source, for example `EXIF:DateTimeOriginal+EXPLICIT`. Apply uses the existing mtime-only path and leaves embedded metadata and JSON in place.
+
+Held rows report `NO_JSON`. `TIMEZONE_UNRESOLVED`, `EVIDENCE_CONFLICT`, `DST_AMBIGUOUS`, and `DST_NONEXISTENT` set `needs_review=TRUE`. `NO_CAPTURE_DATETIME`, `LOW_CONFIDENCE_CAPTURE_DATETIME`, and `STRICT_JSON_MATCH` set `needs_review=FALSE`. If converting the capture date to UTC falls outside the representable range, the row reports `NO_CAPTURE_DATETIME` with `CAPTURE_DATETIME_OUT_OF_RANGE` in `notes`. Copies with no date change retain the input mtime. CSV/JSONL columns and exit-code rules follow v1.2.0.

@@ -43,7 +43,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--timezone", type=_timezone_arg, default=None, help="IANA タイムゾーン名（例 Asia/Tokyo）")
 
     p.add_argument("--report", type=Path, default=None, help="監査レポート出力先（.csv / .jsonl）")
-    p.add_argument("--strict-json-match", action="store_true", help="JSON の対応が一意でないファイルは日時を変更しない")
+    p.add_argument("--strict-json-match", action="store_true", help="有効なメディア用 JSON と一意に対応する場合のみ日時を変更")
     p.add_argument("--overwrite-report", action="store_true", help="既存レポートの上書きを許可する")
     p.add_argument("--report-format", choices=["csv", "jsonl"], default=None)
     p.add_argument("--csv-no-bom", action="store_true")

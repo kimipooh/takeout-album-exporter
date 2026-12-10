@@ -345,7 +345,8 @@ def test_parse_error_keeps_error_result_and_state(shared):
     assert bad["result"] == "ERROR"
     assert bad["json_candidate_count"] == 1
     assert all(r["needs_review"] == "FALSE" for r in rows)
-    assert {r["status"] for r in rows if r is not bad} == {"NO_JSON"}
+    # v1.3.0 can use file evidence for siblings without a corresponding sidecar.
+    assert {r["status"] for r in rows if r is not bad} == {"EXIF_TZ_RESOLVED_NO_JSON"}
 
 
 @requires_exiftool

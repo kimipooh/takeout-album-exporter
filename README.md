@@ -2,7 +2,7 @@
 
 Japanese: [README-ja.md](README-ja.md)
 
-Version 1.2.0 / MIT License / <https://github.com/kimipooh/takeout-album-exporter>
+Version 1.3.0 / MIT License / <https://github.com/kimipooh/takeout-album-exporter>
 
 This safety-oriented Python CLI restores and adjusts missing capture timestamps and filesystem `mtime` for photos and videos exported from Google Photos Takeout. It uses Google JSON metadata alongside existing EXIF/XMP metadata. An Apple Silicon build of `Photo Date Restore.app` provides the same workflow through a macOS GUI.
 
@@ -36,21 +36,34 @@ The tool uniquely matches JSON in the same directory and does not overwrite a tr
 Filesystem `mtime` is the file's modification time. EXIF/XMP capture datetime is embedded metadata. On HEIC/HEIF and video, date restoration sets only `mtime` and leaves embedded metadata untouched.
 
 
+## v1.3.0 mtime restoration for files without JSON
+
+In normal mode (the default), a trustworthy embedded capture date and sufficient timezone evidence let the tool restore `mtime` for files without a matching JSON sidecar. The tool checks the valid `OffsetTimeOriginal` associated with `EXIF:DateTimeOriginal` first, then a GPS-derived offset, then the requested timezone. If you know the capture timezone, use `--timezone Asia/Tokyo` in the CLI or the `Timezone` field in the GUI. When that setting differs from valid file evidence, the tool uses the file evidence and records `TIMEZONE_ARG_DIFFERS`. These files neither provide nor use sibling timezone evidence. The tool preserves embedded metadata and leaves JSON files in place.
+
+CLI `--strict-json-match` and the GUI checkbox `Require a unique JSON match to change dates` (off by default) require a unique match to valid media JSON for any date change. Copies of files without JSON retain their input `mtime` in strict mode.
+
+| Status | `review_reason` | Result |
+| --- | --- | --- |
+| `EXIF_TZ_RESOLVED_NO_JSON` | Blank | Restore only `mtime` |
+| `NO_JSON` | `TIMEZONE_UNRESOLVED`, `EVIDENCE_CONFLICT`, `DST_AMBIGUOUS`, `DST_NONEXISTENT` | Leave dates as-is and flag for review because the timezone is unknown, conflicting, or affected by a DST overlap or gap |
+| `NO_JSON` | `NO_CAPTURE_DATETIME`, `LOW_CONFIDENCE_CAPTURE_DATETIME` | Leave dates as-is because there is no trustworthy capture date |
+| `NO_JSON` | `STRICT_JSON_MATCH` | Leave dates as-is because strict mode requires a unique match |
+
 ## v1.2.0: normal/strict modes and detailed reports
 
-Normal mode is the new default. This changes v1.1.0, which always stopped date changes for ambiguous JSON matches. CLI `--strict-json-match` or GUI `Don't change dates when the JSON match is not unique (strict)` (default OFF) enables strict mode, which reports ambiguous JSON matches as `AMBIGUOUS_JSON` and skips date restoration for both embedded metadata and `mtime`.
+v1.2.0 made normal mode the default. This changes v1.1.0, which always stopped date changes for ambiguous JSON matches. CLI `--strict-json-match` or GUI `Require a unique JSON match to change dates` (default OFF) enables strict mode, which reports ambiguous JSON matches as `AMBIGUOUS_JSON` and skips date restoration for both embedded metadata and `mtime`.
 
 | Situation | Normal | Strict |
 | --- | --- | --- |
 | Unique JSON | Standard unique-match rules | Same |
-| No JSON | Unchanged, no date change (`NO_JSON`) | Same |
+| No JSON | See the v1.3.0 rules | No date change (`NO_JSON`) |
 | Ambiguous JSON + EXIF capture date + explicit offset / GPS / safe siblings / `--timezone` | Set mtime from file evidence; keep JSON and record a note | No change, needs review |
 | Ambiguous JSON + EXIF, no timezone evidence | No change, needs review (`TIMEZONE_UNRESOLVED`) | No change |
 | Ambiguous JSON + EXIF, conflicting strong evidence or DST-repeated local time | No change, needs review | No change |
 | Ambiguous JSON + EXIF + evidence, candidate JSON time differs | Set mtime from file evidence; note `CANDIDATE_JSON_MISMATCH` | No change |
 | Ambiguous JSON, no EXIF or other capture date | No change; JSON alone is never used | Same |
 
-Capture datetime, timezone evidence, and JSON matching are judged separately. The ambiguous path never writes embedded metadata, never moves JSON, and never contributes sibling-inference evidence. `NO_JSON` behavior is unchanged in both modes.
+Capture datetime, timezone evidence, and JSON matching are judged separately. The ambiguous path never writes embedded metadata, never moves JSON, and never contributes sibling-inference evidence. See the v1.3.0 rules for files without JSON.
 
 Offset priority in the ambiguous path is `EXPLICIT` → `GPS` → `INFERRED` → `CLI`. An explicit offset is used only for `EXIF:DateTimeOriginal` with its own `OffsetTimeOriginal`. Conflicting EXPLICIT and GPS evidence stops with `EVIDENCE_CONFLICT`. Sibling inference uses at least three consistent, uniquely matched witnesses. `--timezone` is evaluated at the capture wall-clock time: repeated/non-existent DST times need review with `DST_AMBIGUOUS` / `DST_NONEXISTENT`. When stronger evidence already resolves the instant, it is retained and a differing or DST-unresolved CLI timezone is recorded as `TIMEZONE_ARG_DIFFERS`. Machine timezone is never used. An ambiguous file with only fallback `EXIF:ModifyDate` remains unchanged as low confidence; normal mode reports `LOW_CONFIDENCE_CAPTURE_DATETIME`. Unique-match ModifyDate behavior is unchanged.
 

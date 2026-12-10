@@ -11,7 +11,7 @@ This document is for maintainers. End users should use [usage.md](usage.md).
 ```bash
 ditto -c -k --sequesterRsrc --keepParent \
   "dist/Photo Date Restore.app" \
-  "release/Photo-Date-Restore-v1.2.0-macOS-Apple-Silicon.zip"
+  "release/Photo-Date-Restore-v1.3.0-macOS-Apple-Silicon.zip"
 ```
 
 Extract it and confirm that the `.app` launches.
@@ -19,14 +19,14 @@ Extract it and confirm that the `.app` launches.
 ```bash
 verify_dir=$(mktemp -d "${TMPDIR:-/tmp}/photo-date-restore-test.XXXXXX")
 ditto -x -k \
-  "release/Photo-Date-Restore-v1.2.0-macOS-Apple-Silicon.zip" \
+  "release/Photo-Date-Restore-v1.3.0-macOS-Apple-Silicon.zip" \
   "$verify_dir"
 ```
 
 Check every level of the ZIP and the extracted tree. The first and third checks should return no `.DS_Store` or `._.DS_Store` entries. Review the `__MACOSX` and `._*` entries listed by the second and fourth checks.
 
 ```bash
-archive="release/Photo-Date-Restore-v1.2.0-macOS-Apple-Silicon.zip"
+archive="release/Photo-Date-Restore-v1.3.0-macOS-Apple-Silicon.zip"
 zipinfo -1 "$archive" | grep -E '(^|/)(\._)?\.DS_Store$'
 zipinfo -1 "$archive" | grep -E '(^|/)(__MACOSX(/|$)|\._[^/]+)'
 find "$verify_dir" \( -name .DS_Store -o -name ._.DS_Store \)
@@ -38,8 +38,8 @@ find "$verify_dir" \( -name __MACOSX -o -name '._*' \)
 Calculate SHA-256 as the primary integrity value and MD5 as a supplementary check, then record them in the GitHub Release notes.
 
 ```bash
-shasum -a 256 "release/Photo-Date-Restore-v1.2.0-macOS-Apple-Silicon.zip"
-md5 "release/Photo-Date-Restore-v1.2.0-macOS-Apple-Silicon.zip"
+shasum -a 256 "release/Photo-Date-Restore-v1.3.0-macOS-Apple-Silicon.zip"
+md5 "release/Photo-Date-Restore-v1.3.0-macOS-Apple-Silicon.zip"
 ```
 
 Hashes change with each build, so do not embed them in the README or usage guide. The Apple Silicon (arm64) distribution is unsigned and not notarized; attach it to the GitHub Release manually.
