@@ -1,6 +1,6 @@
 # Photo Date & Metadata Restorer for Google Photos with Google Takeout
 
-Japanese: [README-ja.md](README-ja.md)
+Japanese: [README-ja.md](README-ja.md) | [Changelog](CHANGELOG.md)
 
 Version 1.3.0 / MIT License / <https://github.com/kimipooh/takeout-album-exporter>
 

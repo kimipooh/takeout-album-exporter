@@ -2,84 +2,84 @@
 
 ## v1.3.0
 
-- 通常モードでは、対応 JSON がなくても埋め込み撮影日時と明示 offset、GPS、または指定 timezone の根拠が揃えば `mtime` を復元。結果を `EXIF_TZ_RESOLVED_NO_JSON` として記録し、埋め込みメタデータと JSON は保持。
-- strict モードでは有効なメディア用 JSON との一意対応が日時変更の条件。CLI／GUI の表示と、`NO_JSON` の保留理由を更新。CSV／JSONL の列と終了コードの規則は v1.2.0 と共通。
-- 分が範囲外の EXIF offset を無視し、JSON が未対応または曖昧な場合に撮影日時を UTC へ変換できなければ、`CAPTURE_DATETIME_OUT_OF_RANGE` を記録して日時変更を保留。
+- In normal mode, restore `mtime` even without a matching JSON sidecar when an embedded capture datetime is available along with timezone evidence from an explicit offset, GPS, or the requested timezone. Record `EXIF_TZ_RESOLVED_NO_JSON` and preserve embedded metadata and JSON.
+- In strict mode, any date change requires a unique match to a valid media JSON sidecar. Updated CLI and GUI output and the reason for skipping date changes under `NO_JSON`. The CSV and JSONL columns and exit code rules remain the same as in v1.2.0.
+- Ignore EXIF offsets whose minute component is out of range. When the JSON match is missing or ambiguous and the capture datetime cannot be converted to UTC, record `CAPTURE_DATETIME_OUT_OF_RANGE` and skip date changes.
 
 ## v1.2.0
 
-- 通常モードを既定化。JSON が曖昧でも信頼できる既存撮影日時と独立した timezone 根拠から mtime のみ設定。`--strict-json-match` / GUI strict checkbox で v1.1.0 の停止動作を選択可能。JSON なしの動作は v1.3.0 で拡張。
-- 曖昧な JSON からの埋め込み metadata 書込み・JSON 移動・sibling 推定への寄与は禁止。低信頼 ModifyDate、強い根拠の矛盾、未解決 timezone、DST 重複・欠落時刻は要確認。
-- 新 status `EXIF_TZ_RESOLVED_AMBIGUOUS_JSON`、共通 result / needs_review 集計・根拠・予定／実績列を追加。既存 status・列の順序と意味を保持。CLI は従来サマリの後に results / notes、`-v` は説明・コードを追加。
-- GUI の任意保存を Save detailed report（既定 OFF、CSV / JSONL）に整理。共有パス検証、既存 report の確認、`--overwrite-report` と TTY 確認、処理と分離した保存失敗通知。dry-run でも明示 report は保存し、Cancel は確定済み行のみ保存。
-- 互換性: 日時解決済みの曖昧ケースは終了 0（以前は 1）。argparse usage error は 2 → 3。report の事前検証・上書き未許可は 3、処理後の保存失敗は新設 4（写真処理結果を保持し再実行しない）。
-- 日英 README・利用／設計／リリース文書と AGENTS.md を更新。追加列と全終了コード 0/1/2/3/4 の対応は利用マニュアルに記載。
+- Made normal mode the default. Even when a JSON match is ambiguous, set only mtime using a trustworthy existing capture datetime and independent timezone evidence. Use `--strict-json-match` or the GUI strict-mode checkbox to skip date changes as in v1.1.0. Behavior for files without JSON was extended in v1.3.0.
+- For ambiguous JSON matches, skip embedded metadata writes based on JSON, leave the sidecars in place, and exclude those matches from sibling inference. Low-confidence ModifyDate, conflicting strong evidence, an unresolved timezone, and repeated or nonexistent DST times require review.
+- Added the `EXIF_TZ_RESOLVED_AMBIGUOUS_JSON` status, shared result and needs_review summaries, and columns for evidence and planned and actual outcomes. Existing statuses and columns retain their order and meaning. The CLI adds results and notes after the existing summary, and `-v` adds explanations and codes.
+- Consolidated optional GUI report saving under Save detailed report (off by default, CSV or JSONL). Added shared report path validation, checks for existing reports, `--overwrite-report` and TTY confirmation, and a separate notification for report save failures. A dry run still saves an explicitly requested report, and Cancel saves only finalized rows.
+- Compatibility: Ambiguous cases with a resolved datetime now exit with code 0 (previously 1). The argparse usage error code changed from 2 to 3. Report prevalidation failures and overwrites without permission return 3. Report save failures after processing return the new code 4, with the photo processing results preserved and no rerun.
+- Updated the English and Japanese READMEs, user guides, design and release documentation, and AGENTS.md. The user guide documents the added columns and the meanings of all exit codes (0/1/2/3/4).
 
-### 修正
+### Fixed
 
-- copy mode で日時を変更しないメディアのコピーに入力の mtime を保持し、詳細 report に出力の実際の mtime を記録する。
-- HEIC / 動画などの埋め込み metadata 書き込み非対応形式で、apply が失敗せず予定どおり mtime のみを復元するよう修正。
+- In copy mode, preserve the input mtime when copying media whose dates do not change, and record the output's actual mtime in the detailed report.
+- Fixed apply failures for formats without embedded metadata write support, such as HEIC and video, so that only mtime is restored as planned.
 
 ## v1.1.0 (2026-08-29)
 
-### 追加
+### Added
 
-- CLI `-v` / `--verbose` による利用者向け説明のファイル単位逐次出力（未指定時の出力と終了コードは不変）
-- GUI の既定 ON の Verbose output、cooperative Cancel、処理中の終了確認
-- Version・著作者・MIT License・Project URL を表示する About ダイアログ
-- macOS 向け Tkinter GUI（`photo-date-restore-gui` / `python -m photo_date_restore.gui`）。copy mode 専用で、dry-run・timezone・出力上書き・監査 report を設定できる
-- `Photo Date Restore.app` を再現可能にビルドする PyInstaller の spec。ExifTool は同梱せず外部依存のまま
-- GUI へ進行状況を通知するための、pipeline のディレクトリ単位の任意 progress コールバック（CLI の挙動は不変）
-- GUI へ読み込み開始を通知する、pipeline のディレクトリ単位の任意 directory_start callback（CLI の挙動は不変）
-- 解析フェーズの進捗を通知する、pipeline のディレクトリ単位の任意 analysis_progress コールバック（CLI の挙動は不変）
-- GUI 起動時の ExifTool 自動検出（`PATH` → `/opt/homebrew/bin` → `/usr/local/bin` の順。未検出時も GUI は起動し、Start 時に導入手順を案内して停止）
-- GUI の入力パスの `~` 展開と、出力先を Finder で開く `Open Output Folder`
-- `.app` の bundle version（`CFBundleShortVersionString` / `CFBundleVersion`）と著作権表記を、インストール済み package metadata から設定
+- The CLI options `-v` / `--verbose` print user-facing explanations one file at a time as processing proceeds (output and exit codes are unchanged when neither option is specified)
+- GUI Verbose output enabled by default, cooperative Cancel, and confirmation before quitting during processing
+- About dialog showing the version, author, MIT License, and Project URL
+- Tkinter GUI for macOS (`photo-date-restore-gui` / `python -m photo_date_restore.gui`) that runs in copy mode only and lets users configure dry-run, timezone, output overwrites, and audit reporting
+- PyInstaller spec for reproducible builds of `Photo Date Restore.app`. ExifTool remains an external dependency and is not bundled
+- Optional per-directory progress callback in the pipeline to notify the GUI of progress (CLI behavior is unchanged)
+- Optional per-directory directory_start callback in the pipeline to notify the GUI when reading begins (CLI behavior is unchanged)
+- Optional per-directory analysis_progress callback in the pipeline to report progress during analysis (CLI behavior is unchanged)
+- Automatic ExifTool detection on GUI launch (checks `PATH`, then `/opt/homebrew/bin`, then `/usr/local/bin`. If ExifTool is missing, the GUI still launches, displays installation instructions when Start is pressed, and stops processing)
+- `~` expansion in GUI input paths and `Open Output Folder` to open the output folder in Finder
+- Set the `.app` bundle version (`CFBundleShortVersionString` / `CFBundleVersion`) and copyright notice from the installed package metadata
 
-### 変更
+### Changed
 
-- audit report の内部 status は保持したまま、verbose 表示だけを利用者向けの説明へ変更
-- Cancel 時も確定済みの部分結果を保持し、指定時は監査 report を保存
-- ExifTool metadata read をディレクトリ単位の一括読み取りから50件ずつのバッチ読み取りへ変更。判定（TZ_INFERRED 等の sibling offset 推定を含む）は従来通りディレクトリ全体の metadata が揃ってから実行し、結果は変わらない
-- GUI へ metadata read の進捗（`Reading metadata:` → `Analyzing:`）を表示する任意の metadata_progress コールバックを追加（CLI の挙動は不変）
-- Cancel がバッチ境界でも反応するようになり、大きなディレクトリでの Cancel 待ち時間を短縮
-- GUI の progress bar を、metadata read・解析の進捗に応じて indeterminate から determinate へ切り替えるよう変更
-- GUI の正常完了・Cancel 完了時の別ウィンドウ（popup）通知を廃止し、メイン画面のログ・status に一本化（エラー時の dialog は維持）
+- Verbose output now shows user-facing explanations while the audit report retains its internal statuses
+- Cancel preserves finalized partial results and saves the audit report when requested
+- Changed ExifTool metadata reads from one bulk read per directory to batches of 50 files. Decisions, including sibling offset inference such as TZ_INFERRED, still run after metadata for the entire directory is available and produce the same results
+- Added an optional metadata_progress callback to show metadata read progress in the GUI (`Reading metadata:` → `Analyzing:`) (CLI behavior is unchanged)
+- Cancel now responds at batch boundaries, reducing the wait when canceling in large directories
+- The GUI progress bar switches from indeterminate to determinate as metadata reading and analysis progress
+- The GUI now reports successful completion and cancellation in the main window's log and status instead of separate popups (error dialogs remain)
 
-### 修正
+### Fixed
 
-- `--version` を単独で指定したときに、必須の `input` と `--output` / `--in-place` を求めるエラーで終了していた問題を修正（他の引数と併用したときの挙動は不変）
+- Fixed `--version` used by itself exiting with an error that required `input` and `--output` / `--in-place` (behavior with other arguments is unchanged)
 
-### ドキュメント
+### Documentation
 
-- `README-ja.md`を日本語正本として新設し、`README.md`をその英訳として整理
-- 利用マニュアルと設計書を`docs/ja/`・`docs/en/`へ分離し、旧`docs/design.md`は互換案内として維持
-- 実CLIに照合したQuick Start、実データdry-run例、report/status、timezone、in-place、JSON退避、安全な推奨ワークフローを追加
-- README と利用マニュアルを利用者向けに整理し、GUI の配布版と CLI の必要ソフトウェアを明確化
-- GUI のソースビルドと maintainer 向けリリース手順を別ドキュメントへ分離し、Release ZIP を `release/` フォルダへ配置
+- Added `README-ja.md` as the canonical Japanese README and made `README.md` its English translation
+- Split the user guide and design specification into `docs/ja/` and `docs/en/`, keeping the old `docs/design.md` as a compatibility pointer
+- Added a Quick Start checked against the actual CLI, a dry-run example using real data, and guidance on reports and statuses, timezones, in-place mode, sidecar archival, and a recommended safe workflow
+- Reorganized the READMEs and user guide for end users and clarified GUI distribution and CLI software requirements
+- Moved GUI source build instructions and maintainer release procedures into separate documents and placed the release ZIP in `release/`
 
 ## v1.0.0 (2026-08-27)
 
-初版リリース。設計は [`docs/design.md`](docs/design.md) を参照。
+Initial release. See [`docs/design.md`](docs/design.md) for the design.
 
-### 追加
+### Added
 
-- `photo-date-restore` CLI（`python -m photo_date_restore` としても実行可能）
-- JSON sidecar の逆引き索引によるメディア対応付け（`.json` / `.supplemental-metadata.json` /
-  切り詰め / `(n)` 重複 / title 照合 / NFC・NFD 正規化に対応）
-- EXIF/XMP と JSON `photoTakenTime` の照合、タイムゾーン差の根拠別判定
-  （`EXIF_JSON_MATCH_TZ_EXPLICIT` / `_GPS` / `_INFERRED` / `EXIF_JSON_POSSIBLE_TZ`）
-- タイムゾーン未確定時は撮影日時メタデータの書き込みをスキップし `mtime` のみ復元
-  （`JSON_TIME_MTIME_ONLY`）。システムローカルタイムゾーンは既定値として使用しない
-- JPEG/TIFF/PNG への `write_media_datetime()` による非破壊メタデータ書き込み + 読み戻し検証
-- copy mode（既定・推奨）/ in-place mode（明示指定 + `--apply` 必須）
-- dry-run 既定、`--apply` で実書き込み
-- CSV（UTF-8 BOM 付き）/ JSONL 監査レポート
-- idempotency（再実行で `NO_CHANGE` になること）
-- `--move-json DIR` による、成功した一意sidecarのみの安全な退避（相対パス保持、dry-run表示、上書き禁止）
+- `photo-date-restore` CLI (also runnable as `python -m photo_date_restore`)
+- Media matching through a reverse index of JSON sidecars (supports `.json` / `.supplemental-metadata.json` /
+  truncation / `(n)` duplicate suffixes / title matching / NFC and NFD normalization)
+- EXIF/XMP comparison with JSON `photoTakenTime` and classification of timezone differences by evidence
+  (`EXIF_JSON_MATCH_TZ_EXPLICIT` / `_GPS` / `_INFERRED` / `EXIF_JSON_POSSIBLE_TZ`)
+- When the timezone is unresolved, skip capture metadata writes and restore only `mtime`
+  (`JSON_TIME_MTIME_ONLY`). The system's local timezone is never used as a default
+- Non-destructive metadata writes to JPEG/TIFF/PNG using `write_media_datetime()` with read-back verification
+- Copy mode (default and recommended) / in-place mode (must be explicitly selected and requires `--apply`)
+- Dry-run by default, with actual writes enabled by `--apply`
+- CSV (UTF-8 with BOM) / JSONL audit reports
+- Idempotency (reruns return `NO_CHANGE`)
+- Safe archival of only uniquely matched sidecars for successful results via `--move-json DIR` (preserves relative paths, previews moves in dry-run, and prevents overwrites)
 
-### v1.0 のスコープ外（将来機能として設計のみ残置）
+### Outside the v1.0 scope (design only, retained for future work)
 
-- `--json-fallback creation-time`（JSON `creationTime` を撮影日時 fallback として使う機能）
-- HEIC / 動画（MP4, MOV 等）へのメタデータ書き込み（`--enable-heic` / `--enable-video`）
-- macOS birth time の明示制御
+- `--json-fallback creation-time` (use JSON `creationTime` as a capture datetime fallback)
+- Metadata writes to HEIC and video (MP4, MOV, etc.) (`--enable-heic` / `--enable-video`)
+- Explicit control of macOS birth time

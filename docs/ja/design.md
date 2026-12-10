@@ -1349,6 +1349,7 @@ takeout-album-exporter/
 │   └── design.md
 ├── README.md / README-ja.md
 ├── CHANGELOG.md
+├── CHANGELOG-ja.md
 └── pyproject.toml
 ```
 

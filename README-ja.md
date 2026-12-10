@@ -1,6 +1,6 @@
 # 写真日時・メタデータ修復ツール（Google フォトの Google Takeout データ）
 
-English: [README.md](README.md)
+English: [README.md](README.md) | [変更履歴](CHANGELOG-ja.md)
 
 Version 1.3.0 / MIT License / <https://github.com/kimipooh/takeout-album-exporter>
 
