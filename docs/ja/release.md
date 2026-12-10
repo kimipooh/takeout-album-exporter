@@ -11,7 +11,7 @@
 ```bash
 ditto -c -k --sequesterRsrc --keepParent \
   "dist/Photo Date Restore.app" \
-  "release/Photo-Date-Restore-v1.2.0-macOS-Apple-Silicon.zip"
+  "release/Photo-Date-Restore-v1.3.0-macOS-Apple-Silicon.zip"
 ```
 
 展開して `.app` が起動することを確認します。
@@ -19,14 +19,14 @@ ditto -c -k --sequesterRsrc --keepParent \
 ```bash
 verify_dir=$(mktemp -d "${TMPDIR:-/tmp}/photo-date-restore-test.XXXXXX")
 ditto -x -k \
-  "release/Photo-Date-Restore-v1.2.0-macOS-Apple-Silicon.zip" \
+  "release/Photo-Date-Restore-v1.3.0-macOS-Apple-Silicon.zip" \
   "$verify_dir"
 ```
 
 ZIP と展開先の全階層を確認します。下の 1 番目と 3 番目の確認コマンドは、`.DS_Store` と `._.DS_Store` がなければ出力しません。2 番目と 4 番目の確認コマンドが列挙する `__MACOSX` と `._*` の項目も確認します。
 
 ```bash
-archive="release/Photo-Date-Restore-v1.2.0-macOS-Apple-Silicon.zip"
+archive="release/Photo-Date-Restore-v1.3.0-macOS-Apple-Silicon.zip"
 zipinfo -1 "$archive" | grep -E '(^|/)(\._)?\.DS_Store$'
 zipinfo -1 "$archive" | grep -E '(^|/)(__MACOSX(/|$)|\._[^/]+)'
 find "$verify_dir" \( -name .DS_Store -o -name ._.DS_Store \)
@@ -38,8 +38,8 @@ find "$verify_dir" \( -name __MACOSX -o -name '._*' \)
 SHA-256 を主たる整合性確認値、MD5 を補助的な照合値として算出し、GitHub Release の説明へ記載します。
 
 ```bash
-shasum -a 256 "release/Photo-Date-Restore-v1.2.0-macOS-Apple-Silicon.zip"
-md5 "release/Photo-Date-Restore-v1.2.0-macOS-Apple-Silicon.zip"
+shasum -a 256 "release/Photo-Date-Restore-v1.3.0-macOS-Apple-Silicon.zip"
+md5 "release/Photo-Date-Restore-v1.3.0-macOS-Apple-Silicon.zip"
 ```
 
 ハッシュ値はビルドごとに変わるため、README や利用マニュアルへは埋め込みません。Apple Silicon（arm64）向け配布物は unsigned / not notarized であり、GitHub Release へ手動で添付します。

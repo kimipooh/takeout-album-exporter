@@ -213,7 +213,10 @@ def decide_ambiguous(
         gps = gps_derived_offset(existing.value, gps_utc, tz_tolerance) if gps_utc else None
         if gps_utc is not None and gps is None:
             notes.append("GPS_NOT_TZ_SHAPED")
-        cli, cli_reason = local_timezone_offset(existing.value, timezone_name) if timezone_name else (None, "")
+        try:
+            cli, cli_reason = local_timezone_offset(existing.value, timezone_name) if timezone_name else (None, "")
+        except OverflowError:
+            cli, cli_reason = None, "CAPTURE_DATETIME_OUT_OF_RANGE"
         offset, source = None, TzSource.NONE
         if low_confidence:
             pass
@@ -228,12 +231,20 @@ def decide_ambiguous(
                 offset, source = sibling_offset_seconds, TzSource.INFERRED
             elif cli is not None:
                 offset, source = cli, TzSource.CLI
+            elif cli_reason == "CAPTURE_DATETIME_OUT_OF_RANGE":
+                reason = "NO_CAPTURE_DATETIME"
+                notes.append(cli_reason)
             elif cli_reason:
                 reason = cli_reason
             if offset is not None:
+                try:
+                    instant = (existing.value - timedelta(seconds=offset)).replace(tzinfo=timezone.utc)
+                except OverflowError:
+                    d.review_reason = "STRICT_JSON_MATCH" if strict else "NO_CAPTURE_DATETIME"
+                    d.notes = ";".join([*notes, "CAPTURE_DATETIME_OUT_OF_RANGE"])
+                    return d
                 if timezone_name and source != TzSource.CLI and (cli_reason or cli != offset):
                     notes.append("TIMEZONE_ARG_DIFFERS")
-                instant = (existing.value - timedelta(seconds=offset)).replace(tzinfo=timezone.utc)
                 d.capture_datetime_utc = instant
                 d.capture_datetime_basis = f"{existing.source_tag}+{source.value}"
                 d.selected_datetime = existing.value
@@ -261,3 +272,27 @@ def decide_ambiguous(
     d.review_reason = "STRICT_JSON_MATCH" if strict else reason
     d.notes = ";".join(notes)
     return d
+
+
+def decide_no_json(
+    existing: Optional[DateCandidate],
+    *,
+    gps_utc: Optional[datetime] = None,
+    explicit_offset_seconds: Optional[int] = None,
+    timezone_name: Optional[str] = None,
+    tz_tolerance: int = DEFAULT_TZ_TOLERANCE,
+    strict: bool = False,
+) -> Decision:
+    """Resolve mtime from the file and requested timezone without sibling evidence."""
+    if strict:
+        return Decision(status=Status.NO_JSON, review_reason="STRICT_JSON_MATCH")
+    decision = decide_ambiguous(
+        existing, [], gps_utc=gps_utc, explicit_offset_seconds=explicit_offset_seconds,
+        timezone_name=timezone_name, tz_tolerance=tz_tolerance,
+    )
+    if decision.status == Status.EXIF_TZ_RESOLVED_AMBIGUOUS_JSON:
+        decision.status = Status.EXIF_TZ_RESOLVED_NO_JSON
+        decision.notes = ";".join(note for note in decision.notes.split(";") if note != "JSON_MATCH_UNCONFIRMED")
+    else:
+        decision.status = Status.NO_JSON
+    return decision

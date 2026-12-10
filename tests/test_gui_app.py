@@ -74,6 +74,42 @@ def _bare_app():
     return app
 
 
+def test_strict_match_checkbox_label_and_default(monkeypatch):
+    checkboxes = []
+
+    class Widget:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def grid(self, **kwargs):
+            pass
+
+        rowconfigure = columnconfigure = lambda self, *args, **kwargs: None
+        title = minsize = protocol = after = rowconfigure
+
+    def checkbutton(*args, **kwargs):
+        checkboxes.append(kwargs)
+        return Widget()
+
+    def variable(value=None):
+        return SimpleNamespace(get=lambda: value)
+
+    widget_names = ("Frame", "Label", "Entry", "Button", "LabelFrame", "Combobox", "Progressbar")
+    ttk = SimpleNamespace(**{name: Widget for name in widget_names}, Checkbutton=checkbutton)
+    monkeypatch.setattr(gui_app, "ttk", ttk)
+    monkeypatch.setattr(gui_app, "scrolledtext", SimpleNamespace(ScrolledText=Widget))
+    monkeypatch.setattr(gui_app.tk, "StringVar", variable)
+    monkeypatch.setattr(gui_app.tk, "BooleanVar", variable)
+    for name in ("_install_about_menu", "_set_report_widgets_state", "_check_exiftool_at_startup"):
+        monkeypatch.setattr(PhotoDateRestoreApp, name, lambda self: None)
+    app = PhotoDateRestoreApp(Widget())
+
+    assert app.strict_json_match.get() is False
+    assert [item["text"] for item in checkboxes if item["variable"] is app.strict_json_match] == [
+        "Require a unique JSON match to change dates"
+    ]
+
+
 def test_metadata_progress_updates_reading_status_through_the_final_total():
     app = _bare_app()
     directory = __import__("pathlib").Path("/input/album")

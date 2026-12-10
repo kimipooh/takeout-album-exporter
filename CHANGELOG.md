@@ -1,8 +1,14 @@
 # Changelog
 
-## v1.2.0 (Unreleased)
+## v1.3.0
 
-- 通常モードを既定化。JSON が曖昧でも信頼できる既存撮影日時と独立した timezone 根拠から mtime のみ設定。`--strict-json-match` / GUI strict checkbox で v1.1.0 の停止動作を選択可能。NO_JSON は不変。
+- 通常モードでは、対応 JSON がなくても埋め込み撮影日時と明示 offset、GPS、または指定 timezone の根拠が揃えば `mtime` を復元。結果を `EXIF_TZ_RESOLVED_NO_JSON` として記録し、埋め込みメタデータと JSON は保持。
+- strict モードでは有効なメディア用 JSON との一意対応が日時変更の条件。CLI／GUI の表示と、`NO_JSON` の保留理由を更新。CSV／JSONL の列と終了コードの規則は v1.2.0 と共通。
+- 分が範囲外の EXIF offset を無視し、JSON が未対応または曖昧な場合に撮影日時を UTC へ変換できなければ、`CAPTURE_DATETIME_OUT_OF_RANGE` を記録して日時変更を保留。
+
+## v1.2.0
+
+- 通常モードを既定化。JSON が曖昧でも信頼できる既存撮影日時と独立した timezone 根拠から mtime のみ設定。`--strict-json-match` / GUI strict checkbox で v1.1.0 の停止動作を選択可能。JSON なしの動作は v1.3.0 で拡張。
 - 曖昧な JSON からの埋め込み metadata 書込み・JSON 移動・sibling 推定への寄与は禁止。低信頼 ModifyDate、強い根拠の矛盾、未解決 timezone、DST 重複・欠落時刻は要確認。
 - 新 status `EXIF_TZ_RESOLVED_AMBIGUOUS_JSON`、共通 result / needs_review 集計・根拠・予定／実績列を追加。既存 status・列の順序と意味を保持。CLI は従来サマリの後に results / notes、`-v` は説明・コードを追加。
 - GUI の任意保存を Save detailed report（既定 OFF、CSV / JSONL）に整理。共有パス検証、既存 report の確認、`--overwrite-report` と TTY 確認、処理と分離した保存失敗通知。dry-run でも明示 report は保存し、Cancel は確定済み行のみ保存。

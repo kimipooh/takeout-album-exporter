@@ -76,7 +76,10 @@ def parse_offset(raw: Optional[str]) -> Optional[int]:
     if not m:
         return None
     sign, hh, mm = m.groups()
-    seconds = int(hh) * 3600 + int(mm) * 60
+    minutes = int(mm)
+    if minutes > 59:
+        return None
+    seconds = int(hh) * 3600 + minutes * 60
     return -seconds if sign == "-" else seconds
 
 

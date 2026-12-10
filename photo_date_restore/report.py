@@ -91,12 +91,15 @@ def summarize(rows: Iterable[dict]) -> dict:
 def format_progress_line(index: int, row: dict) -> str:
     """One-line progress text shared by the CLI and GUI frontends."""
     name = row.get("relative_path") or row.get("file") or ""
-    return f"[{index}] {name} — {describe_status(row.get('status', ''))}"
+    description = describe_status(row.get("status", ""), row.get("review_reason", ""), row.get("mtime_result", ""))
+    return f"[{index}] {name} — {description}"
 
 
 STATUS_DESCRIPTIONS = {
     Status.EXIF_TZ_RESOLVED_AMBIGUOUS_JSON.value:
         "File date resolved from existing capture date and time zone; JSON match unconfirmed",
+    Status.EXIF_TZ_RESOLVED_NO_JSON.value:
+        "File date restored from the capture date in the file (no JSON)",
     Status.NO_CHANGE.value: "Already up to date; no change needed",
     Status.OK_EXIF.value: "Kept the existing capture date already in the file",
     Status.EXIF_JSON_MATCH.value: "Existing date matched Google metadata",
@@ -113,7 +116,7 @@ STATUS_DESCRIPTIONS = {
     Status.JSON_TIME_USED.value: "Date restored from Google metadata",
     Status.JSON_TIME_MTIME_ONLY.value:
         "File date restored; embedded metadata left unchanged",
-    Status.NO_JSON.value: "Skipped: no Google metadata found for this file",
+    Status.NO_JSON.value: "Left unchanged: no matching JSON",
     Status.NO_DATE.value: "Skipped: no usable date was found",
     Status.AMBIGUOUS_JSON.value: "Skipped: matching Google metadata was ambiguous",
     Status.UNSUPPORTED.value: "Skipped: this file type is not supported",
@@ -124,8 +127,23 @@ STATUS_DESCRIPTIONS = {
 }
 
 
-def describe_status(status: str) -> str:
+NO_JSON_DESCRIPTIONS = {
+    "STRICT_JSON_MATCH": "Left unchanged: no unique JSON match (strict mode)",
+    "NO_CAPTURE_DATETIME": "Left unchanged: no JSON and no usable capture date in the file",
+    "LOW_CONFIDENCE_CAPTURE_DATETIME": "Left unchanged: no JSON and only a low-confidence modify date in the file",
+    "TIMEZONE_UNRESOLVED": "Left unchanged: no JSON; capture time found but time zone is unknown (set Timezone to restore)",
+    "EVIDENCE_CONFLICT": "Left unchanged: no JSON; the file's explicit offset and GPS evidence disagree",
+    "DST_AMBIGUOUS": "Left unchanged: no JSON; the local time occurs twice during the DST transition",
+    "DST_NONEXISTENT": "Left unchanged: no JSON; the local time does not exist during the DST transition",
+}
+
+
+def describe_status(status: str, review_reason: str = "", mtime_result: str = "") -> str:
     """Human-readable text for a status. Unknown values fall back to the raw code."""
+    if status == Status.NO_JSON.value and review_reason in NO_JSON_DESCRIPTIONS:
+        return NO_JSON_DESCRIPTIONS[review_reason]
+    if status == Status.EXIF_TZ_RESOLVED_NO_JSON.value and mtime_result == "PLANNED":
+        return "Would restore the file date from the capture date in the file (no JSON)"
     return STATUS_DESCRIPTIONS.get(status, status or "")
 
 

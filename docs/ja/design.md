@@ -2,7 +2,7 @@
 
 - 文書種別: 設計・保守仕様（日本語正本）
 - 対象リポジトリ: `takeout-album-exporter`
-- 状態: **v1.2.0**（基礎設計 v1.0、2026-11-10 追補を優先）。実装との差異は本書冒頭の「現行実装との対応」を優先する。
+- 状態: **v1.3.0**（基礎設計 v1.0、2026-12-10 および 2026-11-10 の追補を適用）。実装との差異は本書冒頭の「現行実装との対応」を優先する。
 - 文字コード: UTF-8 (BOM なし)。本書は Codex CLI への実装引き継ぎ入力として機械処理されるため、`CLAUDE.md` の「機械処理される可能性が高い Markdown は BOM なし」規定を適用する。
 - 実データ調査日: 2026-08-27
 - 調査環境: macOS (Darwin 25.6.0, APFS), ExifTool 13.55, Python 3.9.6, ffmpeg あり
@@ -11,6 +11,7 @@
 
 | 日付 | 内容 |
 | --- | --- |
+| 2026-12-10 | v1.3.0 の JSON なしファイルの mtime 復元 |
 | 2026-11-10 | v1.2.0: 通常／strict モード、共通結果、詳細 report の追補 |
 | 2026-08-27 | 初版設計（実データ調査含む） |
 | 2026-08-27（追補） | v1.0 実装に向けた方針修正: (1) §23-1 のタイムゾーン既定値を「システムローカル既定」から撤回し、根拠なき推測を禁止（§8.2, §23-1）。(2) `creationTime` fallback を v1.0 の実装対象外に確定し将来機能として明記（§7.1, §19.2）。(3) EXIF 書き込みを形式非依存の `write_media_datetime()` ディスパッチとして整理（§9.2, §20）。(4) `EXIF_JSON_MATCH_TZ` を根拠別に 4 分割（`_EXPLICIT` / `_GPS` / `_INFERRED` / `POSSIBLE_TZ`）し、単一ファイルの implied offset だけでは確定扱いにしないよう修正（§6.3, §15.3, §22.1）。この追補は前回設計の全面書き直しではなく、該当箇所のみの修正である。 |
@@ -269,7 +270,7 @@ Takeout の構造は `Takeout/Google フォト/<アルバム名 または "Photo
 python -m photo_date_restore sources/Takeout
 python -m photo_date_restore "sources/Takeout/Google フォト"
 python -m photo_date_restore "sources/Takeout/Google フォト/サンプルアルバムA"
-python -m photo_date_restore ~/Desktop/適当なフォルダ     # sidecar があれば処理、なければ NO_JSON
+python -m photo_date_restore ~/Desktop/適当なフォルダ     # sidecar があれば処理、なければ v1.3.0 追補の判定
 ```
 
 ### 4.2 メディア sidecar JSON のスキーマ（実データより）
@@ -396,10 +397,10 @@ is_media_sidecar(j) :=
 
 1. M に対して **最上位 tier のマッチが 1 件だけ** → 採用（`json_match_tier` をレポートに記録）
 2. 最上位 tier が **同点で複数** → 対応未確定。**strict は停止、通常は追補のファイル根拠で mtime のみ判定**
-3. マッチ 0 件 → `NO_JSON`
+3. マッチ 0 件 → 対応なし（v1.3.0 追補の判定）
 4. **1 つの JSON は 1 つのメディアにしか割り当てない（1:1 制約）。** 割り当て確定後、
    同じ JSON が別メディアの最上位候補でもあった場合は **両方を対応未確定として追補のモード別判定へ進める**
-5. T5 のみが存在する場合は `NO_JSON` 扱い（レポートには「弱候補あり」を記録して利用者が判断できるようにする）
+5. T5 のみが存在する場合は対応なし扱い（v1.3.0 追補参照）（レポートには「弱候補あり」を記録して利用者が判断できるようにする）
 
 ### 5.5 なぜ `title` を軸にするか
 
@@ -969,7 +970,7 @@ CSV は UTF-8（BOM なし）とする。既存の列・行は破壊せず、同
 6. `sources/` 配下を退避先に指定してはならず、index も作成しない
 
 退避後に元の INPUT を再走査すると sidecar は存在しないため、対象メディアの対応付け結果は
-`NO_JSON` となる。既存の本体メタデータは引き続き保持する。
+v1.3.0 追補の JSON なしの判定を行う。既存の本体メタデータは引き続き保持する。
 
 ---
 
@@ -1073,7 +1074,8 @@ dry-run では `NoOpApplier` を注入する。**個々のロジックに `if dr
 | `JSON_TIME_USED` | JSON `photoTakenTime` からタイムゾーン確定のうえで mtime を復元し、書き込み対応形式では撮影日時メタデータも復元（旧 `OK_JSON`。**追補**で名称変更） |
 | `JSON_TIME_MTIME_ONLY` | JSON `photoTakenTime`（UTC 絶対時刻）から **mtime のみ** 復元。タイムゾーン未確定のためローカル日時メタデータは書かない（**追補**。§7 ケース【B】） |
 | `TIMEZONE_REQUIRED_FOR_METADATA` | `JSON_TIME_MTIME_ONLY` / `NO_CHANGE` の `message` に付与する理由コード。メタデータ書き込みにはタイムゾーン確定が必要である旨を示す（**追補**） |
-| `NO_JSON` | sidecar が見つからない |
+| `NO_JSON` | 対応なしで日時変更を保留（v1.3.0 追補参照） |
+| `EXIF_TZ_RESOLVED_NO_JSON` | 対応なしでファイル側根拠から `mtime` のみ復元 |
 | `NO_DATE` | どこにも撮影日時がない |
 | `AMBIGUOUS_JSON` | JSON 候補が一意に決まらない。書き込みしない |
 | `UNSUPPORTED` | 未対応形式 |
@@ -1139,7 +1141,7 @@ skip_mtime      := |現在の mtime − 期待値| < 1 秒
 | 2 回目の実行で全件 `NO_CHANGE` になる | §17.1。受入テストで検証（§22） |
 | 2 回目でファイルのバイト列が変わらない | 書き込みをスキップするため。受入テストで sha256 比較 |
 | in-place を 2 回実行してもメタデータが増殖しない | 追記対象タグは固定。ExifTool は同名タグを重複させない |
-| JSON 退避後の再実行 | JSON が無くなるので `NO_JSON` になるが、**本体に EXIF が書かれているので `OK_EXIF` / `NO_CHANGE`** に落ち着く。これが JSON 退避を「処理成功後のみ」に限定する理由（§13.4-1） |
+| JSON 退避後の再実行 | JSON なしとして v1.3.0 追補の判定を行う。既に `mtime` が復元予定値と一致すれば `NO_CHANGE` |
 | 中断後の再開 | `--resume` で前回レポート（CSV/JSONL）を読み込み、`NO_CHANGE` / `OK_*` 済みをスキップ |
 
 ---
@@ -1177,7 +1179,7 @@ mtime の復元だけは全形式で行えるため、メタデータ書き込�
 
 Google フォトは `IMG_1234.HEIC` + `IMG_1234.MOV` のペアや、`.MP` / `.MVIMG` を出力することがある
 （GPTH #180 / #224 / #384）。**初版では特別扱いしない**（それぞれ独立したメディアとして処理する）。
-JSON が片方にしか無い場合、もう一方は `NO_JSON` になる。
+JSON が片方にしか無い場合、もう一方は v1.3.0 追補の JSON なしの判定を行う。
 将来的に「同一 stem のペアで日時を共有する」拡張が可能（§23-12）。
 
 ---
@@ -1397,7 +1399,7 @@ takeout-album-exporter/
 | 12 | 1 メディアに同 tier の JSON が 2 件 | `AMBIGUOUS_JSON` |
 | 13 | `メタデータ.json` / `metadata.json` / `Metadaten.json` | sidecar から除外 |
 | 14 | `photoTakenTime` も `creationTime` も無い JSON | sidecar から除外 |
-| 15 | JSON が 0 件 | `NO_JSON` |
+| 15 | JSON が 0 件 | v1.3.0 追補の判定 |
 | 16 | 拡張子なしメディア（`20030616` + `20030616.json`） | T2 |
 
 **日時決定（`decide`）**
@@ -1582,19 +1584,19 @@ Codex CLI への引き継ぎ単位として、以下のフェーズに分割す�
 
 ## 2026-11-10 追補: v1.2.0 通常／strict モードと詳細レポート
 
-通常モードが新しい既定です。JSON 対応が曖昧なら常に停止した v1.1.0 から動作が変わります。CLI の `--strict-json-match`、GUI の `Don't change dates when the JSON match is not unique (strict)`（既定 OFF）で strict モードを選ぶと、JSON の対応が曖昧なファイルを `AMBIGUOUS_JSON` として報告し、埋め込みメタデータと `mtime` の日時修復をスキップします。
+v1.2.0 で通常モードを既定にしました。JSON 対応が曖昧なら常に停止した v1.1.0 から動作が変わります。CLI の `--strict-json-match`、GUI の `Require a unique JSON match to change dates`（既定 OFF）で strict モードを選ぶと、JSON の対応が曖昧なファイルを `AMBIGUOUS_JSON` として報告し、埋め込みメタデータと `mtime` の日時修復をスキップします。
 
 | 状況 | 通常モード | strict モード |
 | --- | --- | --- |
 | JSON が一意 | 一意対応時の通常の判定 | 同じ |
-| JSON なし | 変更なし（`NO_JSON`） | 同じ |
+| JSON なし | v1.3.0 の規定を参照 | 変更なし（`NO_JSON`） |
 | 曖昧な JSON ＋ EXIF 撮影日時 ＋ 明示 offset / GPS / 安全な siblings / `--timezone` | ファイル自身の根拠で mtime 設定。JSON 保持、注意を記録 | 変更なし、要確認 |
 | 曖昧な JSON ＋ EXIF、timezone 根拠なし | 変更なし、要確認（`TIMEZONE_UNRESOLVED`） | 変更なし |
 | 曖昧な JSON ＋ EXIF、強い根拠の矛盾または DST 重複時刻 | 変更なし、要確認 | 変更なし |
 | 曖昧な JSON ＋ EXIF ＋ 根拠あり、候補 JSON 時刻と不一致 | ファイル自身の根拠で mtime 設定、`CANDIDATE_JSON_MISMATCH` を記録 | 変更なし |
 | 曖昧な JSON、EXIF 等の撮影日時なし | 変更なし（JSON だけでは補完しない） | 同じ |
 
-撮影日時、timezone 根拠、JSON 対応は独立に判断します。曖昧な経路では埋め込み metadata を一切書かず、JSON を移動せず、他ファイルへの sibling 推定根拠にも使いません。`NO_JSON` の動作は両モードとも不変です。
+撮影日時、timezone 根拠、JSON 対応は独立に判断します。曖昧な経路では埋め込み metadata を一切書かず、JSON を移動せず、他ファイルへの sibling 推定根拠にも使いません。JSON なしの動作は v1.3.0 の規定を参照してください。
 
 曖昧な経路の offset 優先順は `EXPLICIT` → `GPS` → `INFERRED` → `CLI`。明示 offset は `EXIF:DateTimeOriginal` に属する `OffsetTimeOriginal` だけを使います。EXPLICIT と GPS が矛盾すれば `EVIDENCE_CONFLICT` で停止します。一意に対応した siblings 3件以上の整合した根拠だけを推定に使います。`--timezone` は撮影日のローカル時刻で評価し、DST 重複・欠落時刻はそれぞれ `DST_AMBIGUOUS` / `DST_NONEXISTENT` で要確認です。より強い根拠で解決済みなら、その根拠を保持し、CLI timezone が異なる場合や DST のため解決できない場合は `TIMEZONE_ARG_DIFFERS` に記録します。端末の timezone は使用しません。`EXIF:ModifyDate` しかない曖昧ケースは低信頼のため変更せず、通常モードでは `LOW_CONFIDENCE_CAPTURE_DATETIME` を記録します（一意対応時の ModifyDate 動作は不変）。
 
@@ -1621,14 +1623,16 @@ CLI の従来の先頭行・status 別行は維持し、続けて `results:`（c
 | `planned_mtime`, `applied_mtime` | 予定値、実適用後の値（dry-run の実績は空欄） |
 | `mtime_result`, `metadata_result`, `json_move_result` | `PLANNED` / `DONE` / `NOT_NEEDED` / `NONE` / `SKIPPED` / `FAILED` |
 
-`review_reason` は `STRICT_JSON_MATCH` / `NO_CAPTURE_DATETIME` / `LOW_CONFIDENCE_CAPTURE_DATETIME` / `TIMEZONE_UNRESOLVED` / `EVIDENCE_CONFLICT` / `DST_AMBIGUOUS` / `DST_NONEXISTENT` / `JSON_EXIF_CONFLICT` / `NO_DATE`。注意コードは `JSON_MATCH_UNCONFIRMED` / `CANDIDATE_JSON_MISMATCH` / `TIMEZONE_ARG_DIFFERS` / `GPS_NOT_TZ_SHAPED` です。候補 JSON が1件で時差未解決なら、時計差が時差形でも `OFFSET_POSSIBLE` と記録するだけで変更しません。複数候補では比較しません。
+`review_reason` は `STRICT_JSON_MATCH` / `NO_CAPTURE_DATETIME` / `LOW_CONFIDENCE_CAPTURE_DATETIME` / `TIMEZONE_UNRESOLVED` / `EVIDENCE_CONFLICT` / `DST_AMBIGUOUS` / `DST_NONEXISTENT` / `JSON_EXIF_CONFLICT` / `NO_DATE`。注意コードは `JSON_MATCH_UNCONFIRMED` / `CANDIDATE_JSON_MISMATCH` / `TIMEZONE_ARG_DIFFERS` / `GPS_NOT_TZ_SHAPED` / `CAPTURE_DATETIME_OUT_OF_RANGE` です。候補 JSON が1件で時差未解決なら、時計差が時差形でも `OFFSET_POSSIBLE` と記録するだけで変更しません。複数候補では比較しません。
 
 | status / 操作結果 | `result` | `needs_review` |
 | --- | --- | --- |
 | `ERROR`, `VERIFY_FAILED` | `ERROR` | `FALSE` |
 | `AMBIGUOUS_JSON`, `EXIF_JSON_CONFLICT`, `NO_DATE` | `UNCHANGED` | `TRUE` |
 | `NO_CHANGE`, `OK_EXIF`（操作なし） | `NOT_NEEDED` | `FALSE` |
-| `NO_JSON`, `OUTPUT_EXISTS`, `UNSUPPORTED`, `SKIPPED`（操作なし） | `UNCHANGED` | `FALSE` |
+| `EXIF_TZ_RESOLVED_NO_JSON` | `PLANNED` / `CHANGED` | `FALSE` |
+| `NO_JSON` | `UNCHANGED` | v1.3.0 の `review_reason` による |
+| `OUTPUT_EXISTS`, `UNSUPPORTED`, `SKIPPED`（操作なし） | `UNCHANGED` | `FALSE` |
 | `EXIF_TZ_RESOLVED_AMBIGUOUS_JSON`, `EXIF_JSON_MATCH`, `EXIF_JSON_MATCH_TZ_EXPLICIT`, `EXIF_JSON_MATCH_TZ_GPS`, `EXIF_JSON_MATCH_TZ_INFERRED`, `EXIF_JSON_POSSIBLE_TZ`, `JSON_TIME_USED`, `JSON_TIME_MTIME_ONLY` | 実施 `DONE` あり → `CHANGED`、予定 `PLANNED` あり → `PLANNED`、他は `UNCHANGED` | `FALSE` |
 
 結果分類は status だけでなく操作実績から決まります。エラーを優先し、それ以外は `DONE` → `PLANNED` → 修正不要 → 未変更の順です。例えば `OK_EXIF` でも JSON 退避が実施／予定なら `CHANGED` / `PLANNED` です。再実行で既に正しければ `NO_CHANGE` / `NOT_NEEDED` になり、不要な ExifTool 書込みはしません。
@@ -1642,3 +1646,18 @@ CLI の従来の先頭行・status 別行は維持し、続けて `results:`（c
 | 4 | 処理後の report 保存失敗。写真処理の集計は表示され、再処理しない |
 
 優先順は report 保存失敗 4 → メディアエラー 2 → 要確認 1 → 0。report の事前検証エラーは処理前に 3 です。
+
+## 2026-12-10 追補 v1.3.0 の JSON なしファイルの mtime 復元
+
+| JSON の状態 | 通常モード | strict モード |
+| --- | --- | --- |
+| 有効なメディア用 JSON と一意に対応 | 一意対応時の判定 | 同じ |
+| 候補が複数、または 1 件が複数メディアに対応 | v1.2.0 の曖昧時の判定 | `AMBIGUOUS_JSON`。日時変更なし |
+| 対応なし（弱候補のみを含む） | ファイル側の撮影日時と timezone 根拠が揃えば `mtime` のみ復元 | `NO_JSON`、`STRICT_JSON_MATCH`。日時変更なし |
+| 対応候補が破損・読取不能 | `ERROR`、`SIDECAR_PARSE_ERROR`。日時変更なし | 同じ |
+
+撮影日時には `metaread.PRIMARY_TAGS` のみを使う。offset の優先順は `EXIF:DateTimeOriginal` に対応する有効な `OffsetTimeOriginal`、GPS 由来 offset、明示した `--timezone`／GUI `Timezone`。明示 offset と GPS が有効で矛盾した場合は `EVIDENCE_CONFLICT` で保留し、明示 timezone が採用したファイル側根拠と異なる場合は `TIMEZONE_ARG_DIFFERS` を記録する。DST の重複・欠落には `DST_AMBIGUOUS`／`DST_NONEXISTENT` を使う。無効な IANA 名は引き続き処理前に拒否する。対応なしの行は sibling 推定に寄与せず、推定結果を使わない。
+
+復元時は `EXIF_TZ_RESOLVED_NO_JSON`、`json_match_state=NONE`、`planned_metadata_action=NONE`、`planned_mtime_action=SET`、`mtime_basis=FILE_EVIDENCE` とし、`capture_datetime_basis` には例として `EXIF:DateTimeOriginal+EXPLICIT` を記録する。既存の mtime-only 適用経路を使い、埋め込み metadata 書込みや JSON 移動は行わない。
+
+保留時は `NO_JSON` とし、`review_reason` に `TIMEZONE_UNRESOLVED`、`EVIDENCE_CONFLICT`、`DST_AMBIGUOUS` または `DST_NONEXISTENT` がある場合は `needs_review=TRUE`。 `NO_CAPTURE_DATETIME`、`LOW_CONFIDENCE_CAPTURE_DATETIME`、`STRICT_JSON_MATCH` は `needs_review=FALSE`。`NO_CAPTURE_DATETIME` のうち、撮影日時を UTC に変換した結果が表現可能な範囲を外れる場合は、`notes` に `CAPTURE_DATETIME_OUT_OF_RANGE` を記録します。無変更コピーは入力の `mtime` を保持する。CSV／JSONL の列と終了コードの規則は v1.2.0 と共通。

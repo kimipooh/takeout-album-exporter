@@ -176,7 +176,7 @@ def test_in_place_on_a_copy_never_touches_the_real_source(tmp_path):
 
 @requires_exiftool
 @requires_real_samples
-def test_in_place_move_json_builds_index_on_a_copy_and_second_run_is_no_json(tmp_path, monkeypatch):
+def test_in_place_move_json_builds_index_on_a_copy_and_second_run_is_idempotent(tmp_path, monkeypatch):
     src = make_takeout_copy(tmp_path)
     real_source_snapshot = _snapshot(SOURCES_TAKEOUT)
     vault = tmp_path / "json-vault"
@@ -216,7 +216,10 @@ def test_in_place_move_json_builds_index_on_a_copy_and_second_run_is_no_json(tmp
         move_json=vault,
     ))
 
-    assert {row["status"] for row in rows2} == {Status.NO_JSON.value}
+    # v1.3.0 resolves mtime from the file after archival and detects it is already correct.
+    assert {row["status"] for row in rows2} == {Status.NO_CHANGE.value}
+    assert {row["json_match_state"] for row in rows2} == {"NONE"}
+    assert {row["mtime_result"] for row in rows2} == {"NOT_NEEDED"}
     assert {row["planned_json_action"] for row in rows2} == {"SKIP_STATUS"}
     assert write_calls == []
     assert index.read_bytes() == index_before

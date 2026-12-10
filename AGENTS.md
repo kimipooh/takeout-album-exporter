@@ -40,6 +40,7 @@ Datetime selection is whitelist-based. Preserve the ordering and exclusions docu
 - Do not use `XMP:MetadataDate`, filesystem `mtime`, file access/change time, ICC profile dates, or album metadata dates as capture time.
 - Never write a UTC `photoTakenTime` directly into a local-wall-clock `DateTimeOriginal` field when timezone evidence is unavailable.
 - Resolve timezone only from supported evidence: explicit metadata offset, GPS datetime, corroborated same-directory siblings, or an explicit `--timezone` value.
+- In normal mode, media without a matching JSON may receive only an mtime change from a trustworthy embedded capture date and an explicit original offset, GPS-derived offset, or requested timezone. These media neither supply nor use sibling timezone evidence.
 - If evidence is ambiguous, conflicting, invalid, or insufficient, do not guess and do not write local capture metadata. Preserve the existing conflict and mtime-only behavior.
 - Never overwrite a trustworthy existing capture datetime with JSON by default.
 
@@ -50,6 +51,7 @@ Keep matching directory-local, evidence-based, and one-to-one.
 - Build matches by indexing from JSON sidecars rather than assigning the first filename-derived guess.
 - Treat JSON `title` as important evidence and keep NFC normalization, supplemental-metadata suffix handling, truncation handling, duplicate suffix handling, and case-sensitive-first comparison.
 - One JSON may match at most one media file and one media file may receive at most one JSON.
+- Strict mode requires a unique match to a valid media sidecar for any date change. A file without a match reports `NO_JSON` with reason `STRICT_JSON_MATCH`.
 - If the best candidate is not unique or the 1:1 constraint fails, strict mode reports `AMBIGUOUS_JSON` without date changes. Normal mode may set only mtime from the file's trustworthy capture datetime plus supported timezone evidence. Never write embedded metadata from or move an ambiguous JSON, and never use ambiguous outcomes as sibling-inference evidence.
 - Do not classify album metadata as a media sidecar. A media sidecar requires a non-empty `title` and a usable `photoTakenTime` or `creationTime`; capture-time selection still uses `photoTakenTime` only.
 - Never assign a weak or guessed JSON merely to increase the match rate.

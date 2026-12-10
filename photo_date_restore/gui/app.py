@@ -92,7 +92,7 @@ class PhotoDateRestoreApp:
         self.report_format_box.grid(row=4, column=3, padx=(8, 0), pady=2)
 
         ttk.Checkbutton(
-            options, text="Don't change dates when the JSON match is not unique (strict)",
+            options, text="Require a unique JSON match to change dates",
             variable=self.strict_json_match,
         ).grid(row=5, column=0, columnspan=4, sticky="w", pady=2)
 
