@@ -1,126 +1,96 @@
-# Photo Date & Metadata Restorer for Google Photos with Google Takeout
+# Photo Date Restore for Google Photos
 
-Japanese: [README-ja.md](README-ja.md) | [Changelog](CHANGELOG.md)
+日本語: [README-ja.md](README-ja.md) | [Usage guide](docs/en/usage.md) | [Changelog](CHANGELOG.md)
 
-Version 1.3.0 / MIT License / <https://github.com/kimipooh/takeout-album-exporter>
+Version 1.4.0 / MIT License / <https://github.com/kimipooh/takeout-album-exporter>
 
-This safety-oriented Python CLI restores and adjusts missing capture timestamps and filesystem `mtime` for photos and videos exported from Google Photos Takeout. It uses Google JSON metadata alongside existing EXIF/XMP metadata. An Apple Silicon build of `Photo Date Restore.app` provides the same workflow through a macOS GUI.
+Do your photos and videos show the day you downloaded them from Google Photos instead of the day you took them? Photo Date Restore uses embedded capture dates and Google Takeout JSON files to restore file modification times. It can also fill in missing capture dates in supported photos when there is enough evidence.
 
-[Use the macOS GUI](#gui-version-macos) | [Use the CLI](#quick-start)
+[Use the macOS GUI](#gui-version-macos) | [Compare save modes](#compare-save-modes) | [Use the CLI](#quick-start)
 
-- Detailed guide: [docs/en/usage.md](docs/en/usage.md) (translated from the canonical Japanese [docs/ja/usage.md](docs/ja/usage.md))
-- Build the GUI from source: [docs/en/development.md](docs/en/development.md)
-- Maintainer release procedure: [docs/en/release.md](docs/en/release.md)
-- Design and safety specification: [docs/en/design.md](docs/en/design.md)
+## Using the app on macOS with Apple Silicon
 
-## How to use the app version (macOS Apple Silicon)
+The distribution targets **Apple Silicon (arm64) Macs**. The app declares **macOS 11.0** as its minimum OS version. It includes Python and Tk, so you can use it without installing Python, Tk or PyInstaller.
 
-1. Download the Apple Silicon ZIP from [GitHub Releases](https://github.com/kimipooh/takeout-album-exporter/releases).
-2. Extract the ZIP.
-3. Install ExifTool. Homebrew is the recommended way to do this on macOS; see [Homebrew and ExifTool](#homebrew-and-exiftool), including if Homebrew is not yet installed.
-4. Open `Photo Date Restore.app` and begin with a dry run.
+### Homebrew and ExifTool
 
-The distributed `.app` includes the Python/Tk runtime, so end users do not need to install Python, Tk, or PyInstaller. See the [GUI section](#gui-version-macos) and [usage guide](docs/en/usage.md) for details.
-
-## Overview
-
-Google Takeout can separate a photo from its capture time:
-
-```text
-photo.jpg
-photo.jpg.supplemental-metadata.json
-```
-
-The tool uniquely matches JSON in the same directory and does not overwrite a trustworthy existing capture time. When a JSON `photoTakenTime` is uniquely matched and timezone evidence is sufficient, it restores the capture time and writes `DateTimeOriginal` / `CreateDate` for JPEG/TIFF. If a JPEG/TIFF originally has no EXIF, ExifTool may create a new EXIF metadata block. When timezone cannot be determined, it does not guess or write capture metadata and repairs only `mtime`. It never uses JSON `creationTime` as capture time.
-
-Filesystem `mtime` is the file's modification time. EXIF/XMP capture datetime is embedded metadata. On HEIC/HEIF and video, date restoration sets only `mtime` and leaves embedded metadata untouched.
-
-
-## v1.3.0 mtime restoration for files without JSON
-
-In normal mode (the default), a trustworthy embedded capture date and sufficient timezone evidence let the tool restore `mtime` for files without a matching JSON sidecar. The tool checks the valid `OffsetTimeOriginal` associated with `EXIF:DateTimeOriginal` first, then a GPS-derived offset, then the requested timezone. If you know the capture timezone, use `--timezone Asia/Tokyo` in the CLI or the `Timezone` field in the GUI. When that setting differs from valid file evidence, the tool uses the file evidence and records `TIMEZONE_ARG_DIFFERS`. These files neither provide nor use sibling timezone evidence. The tool preserves embedded metadata and leaves JSON files in place.
-
-CLI `--strict-json-match` and the GUI checkbox `Require a unique JSON match to change dates` (off by default) require a unique match to valid media JSON for any date change. Copies of files without JSON retain their input `mtime` in strict mode.
-
-| Status | `review_reason` | Result |
-| --- | --- | --- |
-| `EXIF_TZ_RESOLVED_NO_JSON` | Blank | Restore only `mtime` |
-| `NO_JSON` | `TIMEZONE_UNRESOLVED`, `EVIDENCE_CONFLICT`, `DST_AMBIGUOUS`, `DST_NONEXISTENT` | Leave dates as-is and flag for review because the timezone is unknown, conflicting, or affected by a DST overlap or gap |
-| `NO_JSON` | `NO_CAPTURE_DATETIME`, `LOW_CONFIDENCE_CAPTURE_DATETIME` | Leave dates as-is because there is no trustworthy capture date |
-| `NO_JSON` | `STRICT_JSON_MATCH` | Leave dates as-is because strict mode requires a unique match |
-
-## v1.2.0: normal/strict modes and detailed reports
-
-v1.2.0 made normal mode the default. This changes v1.1.0, which always stopped date changes for ambiguous JSON matches. CLI `--strict-json-match` or GUI `Require a unique JSON match to change dates` (default OFF) enables strict mode, which reports ambiguous JSON matches as `AMBIGUOUS_JSON` and skips date restoration for both embedded metadata and `mtime`.
-
-| Situation | Normal | Strict |
-| --- | --- | --- |
-| Unique JSON | Standard unique-match rules | Same |
-| No JSON | See the v1.3.0 rules | No date change (`NO_JSON`) |
-| Ambiguous JSON + EXIF capture date + explicit offset / GPS / safe siblings / `--timezone` | Set mtime from file evidence; keep JSON and record a note | No change, needs review |
-| Ambiguous JSON + EXIF, no timezone evidence | No change, needs review (`TIMEZONE_UNRESOLVED`) | No change |
-| Ambiguous JSON + EXIF, conflicting strong evidence or DST-repeated local time | No change, needs review | No change |
-| Ambiguous JSON + EXIF + evidence, candidate JSON time differs | Set mtime from file evidence; note `CANDIDATE_JSON_MISMATCH` | No change |
-| Ambiguous JSON, no EXIF or other capture date | No change; JSON alone is never used | Same |
-
-Capture datetime, timezone evidence, and JSON matching are judged separately. The ambiguous path never writes embedded metadata, never moves JSON, and never contributes sibling-inference evidence. See the v1.3.0 rules for files without JSON.
-
-Offset priority in the ambiguous path is `EXPLICIT` → `GPS` → `INFERRED` → `CLI`. An explicit offset is used only for `EXIF:DateTimeOriginal` with its own `OffsetTimeOriginal`. Conflicting EXPLICIT and GPS evidence stops with `EVIDENCE_CONFLICT`. Sibling inference uses at least three consistent, uniquely matched witnesses. `--timezone` is evaluated at the capture wall-clock time: repeated/non-existent DST times need review with `DST_AMBIGUOUS` / `DST_NONEXISTENT`. When stronger evidence already resolves the instant, it is retained and a differing or DST-unresolved CLI timezone is recorded as `TIMEZONE_ARG_DIFFERS`. Machine timezone is never used. An ambiguous file with only fallback `EXIF:ModifyDate` remains unchanged as low confidence; normal mode reports `LOW_CONFIDENCE_CAPTURE_DATETIME`. Unique-match ModifyDate behavior is unchanged.
-
-To save details in the GUI, enable `Save detailed report` (default OFF) and choose a path with the existing `Select...` button. CSV is the default; JSONL remains selectable. CLI uses `--report PATH`, optionally `--report-format csv|jsonl`. CSV defaults to UTF-8 with a BOM. The CLI's `--csv-no-bom` option omits it. The GUI saves CSV with a BOM. A dry run can save an explicitly requested report and create its parent directories, including OUTPUT if the report is saved there. Media and sidecar JSON stay untouched.
-
-Report paths inside INPUT, protected `sources/`, or the `--move-json` destination are rejected, as are existing directories/special files and media or `.json` extensions. Checks resolve symlinks. Paths inside OUTPUT are allowed. Existing reports are never silently overwritten: CLI needs `--overwrite-report` or a TTY `[y/N]` prompt; non-interactive unapproved replacement is rejected before processing. GUI asks `Replace existing report?` before Start; No cancels starting. Report-save failure is shown separately, retaining media results without rerunning processing (CLI exit 4). On Cancel, the log says the report contains only processed files with finalized rows.
-
-CLI keeps its existing first line and per-status lines, then adds `results:` counts (changed / planned / not needed / unchanged / error, needs review), plus `notes:` when present. `-v` adds an indented explanation/code line for rows with review reasons or notes. GUI puts result counts, review counts, and a short explanation first using the same shared summary. An unconfirmed JSON-match note is separate from successful date processing.
-
-See the [usage guide](docs/en/usage.md#compatibility-appended-columns-and-exit-codes) for appended columns, status-to-result/review mappings, exit codes 0/1/2/3/4, and compatibility changes.
-
-## Features
-
-- Restores capture datetime and filesystem `mtime` for Google Photos images and videos by matching sidecar JSON against existing EXIF/XMP; with sufficient evidence, JPEG/TIFF can gain missing EXIF capture timestamps, and a new EXIF metadata block may be created when none existed
-- Dry run by default; writes only when `--apply` is given explicitly
-- Copy mode first, leaving the original data untouched (the GUI is copy mode only). A copy with no date change inherits the input's `mtime`. On apply, the detailed report records the output copy's actual `mtime` in `new_mtime`.
-- Verbose output with a user-facing explanation for each processed file
-- Audit report (CSV / JSONL) recording the internal statuses
-- Safety-first timezone handling that uses only evidence-backed timezones
-- ExifTool-based metadata read/write with read-back verification
-- macOS GUI (distributed as a `.app`), Cancel during a run, and an About dialog
-
-## Required and recommended software by workflow
-
-### Using the macOS GUI
-
-- **Required:** ExifTool only
-- **Not required:** Python, Tk, or PyInstaller; the distributed `.app` includes the Python/Tk runtime
-- **Recommended:** Download the Apple Silicon ZIP from GitHub Releases and install ExifTool through Homebrew; see [Homebrew and ExifTool](#homebrew-and-exiftool)
-
-### Using the CLI
-
-- **Required:** Python 3.9 or later and ExifTool
-- **Recommended:** a Python virtual environment and a package manager such as Homebrew
-- See the [usage guide](docs/en/usage.md) for options, the safe workflow, and troubleshooting.
-
-### Building the GUI from source
-
-This is a developer workflow and needs Python 3.14 with Tk, PyInstaller, and a GUI virtual environment. See the [development guide](docs/en/development.md), rather than treating those as requirements for the distributed app.
-
-## Homebrew and ExifTool
-
-ExifTool is an external dependency for both the GUI and CLI and is not bundled in the `.app`. Homebrew is not required, but is a recommended package manager for macOS. If it is not installed, see the [official Homebrew site](https://brew.sh/).
+Both the GUI and CLI require **ExifTool** to work with photo and video metadata. Install it separately. If you have [Homebrew](https://brew.sh/), run these commands in Terminal. The second command should print the installed version.
 
 ```bash
 brew install exiftool
 exiftool -ver
 ```
 
-The GUI looks briefly for ExifTool on `PATH`, `/opt/homebrew/bin`, and `/usr/local/bin`. It still opens when ExifTool is absent, then gives installation guidance when you press `Start`.
+The GUI looks for ExifTool on `PATH`, then in `/opt/homebrew/bin` and `/usr/local/bin`. If it cannot find ExifTool, the app opens but cannot start processing.
+
+### Installation and first launch
+
+1. Download `Photo-Date-Restore-v1.4.0-macOS-Apple-Silicon.zip` from v1.4.0 on [GitHub Releases](https://github.com/kimipooh/takeout-album-exporter/releases).
+2. Extract the ZIP, move `Photo Date Restore.app` to Applications and open it.
+3. The app has an ad-hoc signature and has not been notarized by Apple. If Gatekeeper blocks the first launch, check the download source. Allow the app to open in System Settings → Privacy & Security only if you trust the source.
+4. The first launch uses English. Choose **English** or **日本語** under **Language / 言語** at the top right. You can switch while idle without restarting. Only the language carries over to the next launch.
+
+## GUI version (macOS)
+
+1. Extract the downloaded album and select it under **Input folder**. Start with **Save copies to another folder (recommended)** and choose a separate, empty output folder.
+2. If you want a report, select **Save detailed report** and choose a location outside the input folder.
+3. Leave **Dry run (only the requested report is saved)** checked and press **Start**. This previews changes without copying or modifying photos or videos. Check the log or report to see which dates would change for each file and why any changes are on hold.
+4. When the plan looks right, clear **Dry run** and press **Start** again to apply changes in the selected save mode. Use **Open Output Folder** or **Open Source Folder** to check the results.
+
+Reports are off by default. If requested, even a dry run saves a CSV (default) or JSONL report and creates missing parent folders, including the output folder if you save the report there. Replacing an existing report requires separate confirmation.
+
+### Compare save modes
+
+| Save mode | Original photos and videos | Where results go on apply | Output folder setting | Recommended use |
+| --- | --- | --- | --- | --- |
+| Save copies to another folder (recommended) | Unchanged | Copies in a separate folder with relative paths preserved | Required. Neither folder may equal or contain the other | First runs and keeping originals intact |
+| Update source files in place | Updates affected files directly | Input folder only, no separate copies | Unused. Output and overwrite controls are disabled | Working folders you can restore from a backup |
+
+Every launch starts in copy mode with Dry run on. **Overwrite existing files in the output folder** applies only to same-named output files. Copies with no date change retain the input modification time. The GUI leaves JSON files in place without copying or editing them.
+
+Switching to in-place mode turns Dry run back on. Each time you apply changes, check the absolute path in the confirmation dialog and select **Update source files**. Cancel is the default. The GUI rejects in-place folders that overlap the protected `sources/` directory.
+
+## What can be restored from each type of download?
+
+The filesystem tracks the **modification time (`mtime`)**. The **capture date and time** are recorded inside a photo or video. If the EXIF data says “10:00”, for example, you need the timezone or UTC offset at the capture location to identify the exact instant.
+
+### Direct Google Photos album download without JSON
+
+In normal mode (default), a trustworthy embedded capture date and sufficient timezone evidence let the tool restore **only the modification time**. It checks the following in order.
+
+1. The EXIF `OffsetTimeOriginal` associated with `DateTimeOriginal`, such as `+09:00`
+2. The offset derived from the capture time and GPS time in UTC
+3. The timezone you specify, such as `Asia/Tokyo`
+
+The tool does not infer offsets from other files in this case. It leaves dates unchanged if there is no capture date or only `EXIF:ModifyDate`. An unresolved timezone or a conflict between valid explicit and GPS offsets also leaves dates unchanged and flags the file for review.
+
+### Google Takeout export with JSON
+
+Keep each photo or video together with its companion JSON file in the same folder. The tool compares filenames and the JSON `title` and uses the JSON capture time only for a unique one-to-one match.
+
+```text
+photo.jpg
+photo.jpg.supplemental-metadata.json
+```
+
+- **Existing capture date.** The tool preserves the EXIF/XMP value. If it agrees with the JSON `photoTakenTime.timestamp` (an absolute UTC instant) or the difference fits a timezone offset, the tool uses the JSON instant for the modification time. An unexplained difference leaves dates unchanged.
+- **Missing capture date.** The tool can restore the modification time from `photoTakenTime`. It uses an offset confirmed by EXIF or GPS on at least three uniquely matched files in the same folder if all such offsets agree, then falls back to your specified timezone. With a known offset, it can fill in the local capture date in JPEG/TIFF EXIF or PNG XMP. Only the modification time can change if the offset is unknown or the file is HEIC/HEIF or video. A sidecar with only `creationTime` leaves dates unchanged. The tool never guesses capture dates from filenames.
+- **Missing or ambiguous JSON.** Missing JSON follows the direct download rules. With an ambiguous match, the tool never fills in dates from a candidate JSON. In normal mode, a trustworthy embedded capture date can still restore just the modification time. It checks the explicit offset, GPS, evidence from uniquely matched files in the same folder and your specified timezone, in that order. A corrupt matching sidecar produces an error.
+
+Select **Require a unique JSON match to change dates** (strict mode, CLI `--strict-json-match`) to leave dates unchanged for both missing and ambiguous matches. See the [album examples](docs/en/usage.md#43-album-examples).
+
+## Safety notes
+
+- Back up photos, videos and JSON separately before updating files in place. ExifTool removes its temporary `<file>_original` after successful verification, so you still need your own backup. If recovery fails, keep the recovery file shown in the log.
+- Cancelling leaves completed changes in place. The report includes only finalized results.
+- Specify a timezone only when you know the capture location. Avoid applying `Asia/Tokyo` to a whole folder that includes photos taken overseas.
 
 ## Quick Start
 
-This is the shortest CLI path. Run these commands **at the repository root**.
+The CLI requires Python 3.9 or later and ExifTool. Run these commands **at the repository root**.
 
 ```bash
-cd /path/to/takeout-photo-date-restorer
+cd /path/to/takeout-album-exporter
 python3 -m venv "$HOME/.venvs/takeout-album-exporter/default"
 source "$HOME/.venvs/takeout-album-exporter/default/bin/activate"
 python -m pip install -e .
@@ -155,22 +125,15 @@ python -m photo_date_restore \
 
 Add `-v` / `--verbose` to print a user-facing explanation for each processed file, including during a dry run. `--report` saves a CSV / JSONL audit report containing the unchanged internal statuses.
 
-## GUI version (macOS)
+CSV uses UTF-8 with a BOM by default. The CLI option `--csv-no-bom` omits it. See the [usage guide](docs/en/usage.md#compatibility-appended-columns-and-exit-codes) for report restrictions, status codes and exit codes.
 
-The distributed `Photo Date Restore.app` does not need Python/Tk. However, ExifTool is not bundled in the `.app` and must be installed separately. Homebrew is the recommended way to do this on macOS; see [Homebrew and ExifTool](#homebrew-and-exiftool), including if Homebrew is not yet installed. Download the ZIP from [GitHub Releases](https://github.com/kimipooh/takeout-album-exporter/releases), extract it, and open `Photo Date Restore.app`.
+Use `--in-place` only on a backed-up working copy. The CLI-only `--move-json` option archives uniquely matched sidecars for successfully processed files.
 
-The `.app` is unsigned and not notarized. If macOS warns on first launch, allow it in System Settings > Privacy & Security.
+## Developer resources
 
-The GUI is copy mode only. Select Input and Output folders, keep the default-on dry run and Verbose output for the first pass, configure timezone, overwrite, and an audit report, then press `Start`. `Cancel` takes effect at the next metadata-read batch boundary or after the file currently being written, preserving partial results and the audit report. See [the GUI chapter of the usage guide](docs/en/usage.md#4-gui-version-macos) for details.
-
-For launching or building the GUI from source, see the [development guide](docs/en/development.md).
-
-## Safety notes
-
-- Always proceed as **dry run → review report → apply → verify output**.
-- Do not begin by running `--in-place --apply` against the original Google Takeout. `--in-place` is for a backed-up working copy.
-- Use `--timezone Asia/Tokyo` only for an album known to have been captured in Japan. Do not apply it without evidence to a whole Takeout that might include overseas photos.
-- `--move-json` is for advanced use. It archives successful sidecars; it does not delete JSON.
+- [Build the GUI](docs/en/development.md) with Python 3.14, Tk and PyInstaller
+- [Release procedure](docs/en/release.md)
+- [Design and safety specification](docs/en/design.md)
 
 ## Author
 

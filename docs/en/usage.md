@@ -19,12 +19,14 @@ The tool does not use JSON `creationTime` or filenames as capture times, and it 
 
 Filesystem `mtime` is the file's modification time. EXIF/XMP capture datetime is embedded metadata. On HEIC/HEIF and video, date restoration sets only `mtime` and leaves embedded metadata untouched.
 
-## 2. Installation (from the beginning, macOS primary example)
+For the distributed app, skip to [4. GUI version (macOS)](#4-gui-version-macos). For the CLI, follow the steps below.
+
+## 2. CLI installation (macOS example)
 
 Run every command below **at the repository root**. First move there.
 
 ```bash
-cd /path/to/takeout-photo-date-restorer
+cd /path/to/takeout-album-exporter
 ```
 
 ### 2.1 Check Python
@@ -50,8 +52,8 @@ After activation, `which python` normally points to `$HOME/.venvs/takeout-album-
 In Windows PowerShell, at the same repository root, use:
 
 ```powershell
-py -3 -m venv .venv
-.venv\Scripts\Activate.ps1
+py -3 -m venv "$HOME\.venvs\takeout-album-exporter\default"
+& "$HOME\.venvs\takeout-album-exporter\default\Scripts\Activate.ps1"
 ```
 
 ### 2.3 Install ExifTool
@@ -69,6 +71,7 @@ Without ExifTool, the CLI stops before processing with `ExifTool executable not 
 
 ```bash
 python -m pip install -e .
+python -m photo_date_restore --version
 python -m photo_date_restore --help
 ```
 
@@ -89,7 +92,7 @@ Because some environments report `photo-date-restore: command not found`, all re
 ## 3. Quick Start: only these steps first
 
 ```bash
-cd /path/to/takeout-photo-date-restorer
+cd /path/to/takeout-album-exporter
 
 python3 -m venv "$HOME/.venvs/takeout-album-exporter/default"
 source "$HOME/.venvs/takeout-album-exporter/default/bin/activate"
@@ -122,7 +125,7 @@ python -m photo_date_restore \
 
 ## 4. GUI version (macOS)
 
-The GUI is a screen for the existing CLI copy mode. CLI arguments and behavior are unchanged and remain fully supported. The GUI does not expose `--in-place` or `--move-json`; those remain CLI-only.
+The v1.4.0 GUI uses the same date rules as the CLI for saving copies and updating source files in place. Sidecar archival (`--move-json`) remains CLI-only. The GUI never edits, moves or deletes JSON.
 
 ### 4.1 Requirements and launch
 
@@ -132,14 +135,26 @@ To use the distributed `Photo Date Restore.app`, only ExifTool is required. The 
 brew install exiftool
 ```
 
-Download the Apple Silicon ZIP from [GitHub Releases](https://github.com/kimipooh/takeout-album-exporter/releases), extract it, and open `Photo Date Restore.app`. The distribution is unsigned and not notarized, so macOS may require you to allow the first launch.
+The app targets Apple Silicon (arm64) Macs and declares macOS 11.0 as its minimum OS version. Download `Photo-Date-Restore-v1.4.0-macOS-Apple-Silicon.zip` from [GitHub Releases](https://github.com/kimipooh/takeout-album-exporter/releases). Extract it, move `Photo Date Restore.app` to Applications and open it. The app has an ad-hoc signature and has not been notarized by Apple. If Gatekeeper blocks the first launch, check the download source. Allow the app to open in System Settings → Privacy & Security only if you trust the source.
 
 ### 4.2 Use
 
-1. Select the Input and Output folders.
-2. Start with the default `Dry run (only the requested report is saved)` and default-on `Verbose output (show each processed file)`, then set timezone, output overwrite, and a CSV / JSONL audit report.
-3. Press `Start`. ExifTool metadata is read in batches of up to 50 files per directory, so the log first shows reading progress (`Reading metadata: <dir>`, then `[50/1896] Reading metadata...` per batch) before switching to `Analyzing: <dir>` and the user-facing per-file results, including in dry-run mode. Detailed internal statuses remain unchanged in the audit report. To stop, press `Cancel`: it reacts at the next batch boundary — typically within one batch of metadata reads, or after the current file being written — and preserves completed partial results and their audit report. Use the application menu or Help menu About item to confirm the Version, author, MIT License, and Project URL.
-4. The log shows the completion or cancellation summary directly in the main window (no separate popup). Then use `Open Output Folder` to open the destination in Finder.
+The first launch uses English regardless of the OS language. Choose **English** or **日本語** under **Language / 言語** at the top right. While idle, switching languages keeps your entries, options, log and last result. Only the language is remembered across launches.
+
+1. Select the extracted album under **Input folder**. Every launch starts with **Save copies to another folder (recommended)** and **Dry run** selected.
+2. Choose a **Save mode**. For copies, select an output folder separate from the input, with neither inside the other. **Overwrite existing files in the output folder** replaces same-named output files only. Using the input folder as output gives an error.
+3. Choose **Update source files in place** only on a working folder when you can recover the originals from a separate backup. No separate copies are made. The output path and overwrite controls are disabled and retain their values for copy mode. Selecting in-place turns Dry run back on. The GUI rejects in-place folders that overlap the protected `sources/` directory.
+4. Set the timezone if known. To **Save detailed report**, choose a CSV or JSONL path outside the input folder and protected `sources/`. Dry run saves a requested report and creates any missing parent folders. Replacing an existing report requires separate confirmation.
+5. Press **Start** with Dry run on. ExifTool reads up to 50 files per batch in each folder. The log shows reading and analysis progress, then per-file descriptions with **Verbose output** enabled by default. Report codes such as `status` and `review_reason` stay the same in both languages.
+6. Review the plan, clear Dry run and press Start again. Each in-place apply asks you to check the absolute folder path and choose **Update source files**. **Cancel** has initial focus. Pressing Return at that point, pressing Esc or closing the dialog cancels before processing starts.
+7. During processing, **Cancel** stops at the next batch boundary or after the current file. Completed changes remain and the report contains only finalized rows. Completion and cancellation appear in the main log. **Open Output Folder** or **Open Source Folder** opens the folder from that run in Finder.
+
+If an ExifTool write, read-back or verification fails, the tool attempts to restore the file from ExifTool's temporary backup. If recovery fails, preserve the `_original` file shown in the log and the report's `error` field and inspect it before retrying. The temporary backup is removed after successful verification, so keep an independent backup. The application menu or **Help** → **About Photo Date Restore** shows the version, author, license and project URL.
+
+### 4.3 Album examples
+
+- **Direct Google Photos download** with no JSON sidecars. Leave **Require a unique JSON match to change dates** off. A trustworthy embedded capture date with an offset such as `+09:00` lets the tool restore only the file modification time (`mtime`). If the timezone is unknown, changes are held. If you know the photos were taken in Tokyo, you can enter `Asia/Tokyo`.
+- **Google Takeout export**. Keep the photos and their JSON files together. For example, a JPEG missing a capture date can gain one from a unique sidecar's `photoTakenTime` with timezone evidence. Existing trustworthy capture dates are preserved.
 
 For building the GUI from source, see the [development guide](development.md). For creating and verifying the distribution ZIP and for pre-release testing, see the [release procedure](release.md).
 
@@ -165,6 +180,7 @@ Choose this mode to protect the original Takeout. With apply, media that cannot 
 | --- | --- |
 | `--output DIR` | Write to another directory; mutually exclusive with and preferred over `--in-place` |
 | `--in-place` | Process the input in place; use only on a working copy |
+| `--dry-run` | Preview changes (default). This compatibility flag still allows writes if combined with `--apply`. |
 | `--apply` | Actually copy, write, and move; without it the run is dry |
 | `-v`, `--verbose` | Show one progress line for each processed file |
 | `--timezone NAME` | IANA timezone name, for example `Asia/Tokyo` |
@@ -187,7 +203,9 @@ JSON `photoTakenTime.timestamp` is an absolute UTC instant. `DateTimeOriginal`, 
 
 ### When no timezone option is needed
 
-No option is needed when the tool can safely determine timezone from an existing EXIF offset, GPS UTC time, or sufficient same-directory evidence. Trustworthy existing capture metadata is not overwritten with JSON.
+An existing capture time with a corresponding EXIF offset or GPS time may be sufficient. Files without a matching JSON never use offsets inferred from other files.
+
+To fill in a missing capture time from a unique JSON match, the tool first checks offsets confirmed by EXIF or GPS on uniquely matched files in the same folder. It uses that offset if at least three qualify and all agree. Your specified timezone comes next. The tool preserves existing capture dates.
 
 ### When a timezone option is needed
 
@@ -226,7 +244,7 @@ When timezone is unknown, omit it and examine `JSON_TIME_MTIME_ONLY` in the repo
 
 ## 7. `--in-place` (advanced)
 
-**Do not run in-place against the original Google Takeout from the start.** First make a backup or use a working copy made with copy mode.
+**Do not run in-place against the original Google Takeout from the start.** Keep a separate recoverable backup. If you need the JSON files, duplicate the whole folder including JSON. Copy mode omits JSON from its output.
 
 ### Test run (dry-run)
 
@@ -245,7 +263,9 @@ python -m photo_date_restore \
   --apply
 ```
 
-An interactive terminal asks for confirmation. Add `--yes` only for deliberate automation. After an ExifTool write, `<file>_original` remains until read-back verification succeeds; on failure the tool restores it and reports `VERIFY_FAILED`.
+An interactive terminal asks for confirmation. Add `--yes` only for deliberate automation. After an ExifTool write, `<file>_original` remains until read-back verification succeeds. If a write, read-back or verification fails, the tool attempts recovery and reports `VERIFY_FAILED`. If recovery fails, keep the backup at the path recorded in `error`.
+
+If `<file>_original` already exists, the tool skips the in-place metadata write, preserves the backup and reports `ERROR` (`Existing recovery file`).
 
 ## 8. How to read the report
 
@@ -288,7 +308,7 @@ In a dry run, focus on `planned_*` and `new_mtime`. A `.csv` report defaults to 
 | `AMBIGUOUS_JSON` | Unconfirmed match stopped by strict mode or insufficient evidence | Inspect `review_reason` |
 | `EXIF_TZ_RESOLVED_AMBIGUOUS_JSON` | Mtime resolved from file capture date and timezone; JSON unconfirmed | Review notes; normal-mode apply candidate |
 | `OUTPUT_EXISTS` | A different output file exists | Compare it; do not casually overwrite |
-| `VERIFY_FAILED` | Read-back verification failed | Check `error`; in-place is restored |
+| `VERIFY_FAILED` | Write, read-back or verification failed | Check `error` for a recovery failure and the backup location |
 | `ERROR` | Malformed JSON, I/O, or another processing error | Check `error` and `message`, then correct the cause |
 
 `UNSUPPORTED` and `SKIPPED` are enum values but are not normally emitted by the current standard path. Unsupported HEIC/video metadata writes normally appear as `UNSUPPORTED_FORMAT_FOR_METADATA(...)` in `message`.
