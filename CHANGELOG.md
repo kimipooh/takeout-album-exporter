@@ -1,5 +1,25 @@
 # Changelog
 
+## v1.4.0 (2026-12-13)
+
+### Added
+
+- Switch between English and Japanese using **Language / 言語** at the top right of the GUI. The first launch uses English. Only the language choice carries over to the next launch.
+- Update source files in place from the GUI. Each in-place apply asks you to confirm the absolute path of the source folder. Cancel is the default.
+- Every launch starts in copy mode with Dry run on. Switching to in-place mode turns Dry run back on. The GUI rejects in-place folders that overlap the protected `sources/` directory.
+
+### Changed
+
+- The output folder and overwrite controls are disabled during in-place updates. Switching back to copy mode restores their values.
+- The Japanese GUI and CLI help now use “テスト実行” for Dry run and explain that a requested detailed report is saved during a dry run.
+- The English and Japanese READMEs and guides now give separate instructions for direct Google Photos album downloads and Google Takeout exports. The v1.3.0 date rules still apply. Only the CLI supports `--move-json`.
+
+### Fixed
+
+- On ExifTool write errors, read-back errors or verification failures, the CLI and GUI attempt to restore the temporary backup, record `VERIFY_FAILED` and continue with the next file.
+- If recovery fails, the tool keeps `<file>_original` and records its path in the report row and GUI log. If a recovery file already exists, in-place mode skips the metadata write and reports `ERROR` (`Existing recovery file`).
+- When launched from Finder without Homebrew directories in `PATH`, the GUI can now use the ExifTool it detected throughout processing.
+
 ## v1.3.0
 
 - In normal mode, restore `mtime` even without a matching JSON sidecar when an embedded capture datetime is available along with timezone evidence from an explicit offset, GPS, or the requested timezone. Record `EXIF_TZ_RESOLVED_NO_JSON` and preserve embedded metadata and JSON.

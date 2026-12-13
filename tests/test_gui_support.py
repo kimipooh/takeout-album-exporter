@@ -282,3 +282,140 @@ def test_cli_gui_report_rows_identical(tmp_path, monkeypatch, strict):
                     for r in csv.DictReader(f)]
     assert read(cli_path) == read(gui_path)
     assert not Path(settings.output_dir).exists()
+
+
+def test_dry_run_wording():
+    from photo_date_restore.gui.i18n import EN, JA
+
+    assert JA["dry_run"] == "テスト実行（ファイルを変更しない）"
+    assert all("ドライラン" not in value for value in JA.values())
+    assert EN["dry_run"] == "Dry run (only the requested report is saved)"
+
+
+def test_translations_cover_all_codes_and_placeholders(monkeypatch):
+    from string import Formatter
+    from photo_date_restore.gui.i18n import EN, JA, tr
+    from photo_date_restore import report
+
+    assert EN.keys() == JA.keys()
+    for key in EN:
+        def fields(text):
+            return {name for _, name, _, _ in Formatter().parse(text) if name}
+        assert fields(EN[key]) == fields(JA[key])
+        params = {name: "値" for name in fields(EN[key])}
+        for lang in ("en", "ja"):
+            assert tr(lang, key, **params)
+        assert tr("unknown", key, **params) == tr("en", key, **params)
+    for status in report.STATUS_DESCRIPTIONS:
+        row = {"file": "sample", "status": status}
+        assert support.progress_line(1, row, "en") == report.format_progress_line(1, row)
+        assert support.progress_line(1, row, "ja") != report.format_progress_line(1, row)
+    monkeypatch.delitem(JA, "start")
+    assert tr("ja", "start") == "Start"
+
+
+@pytest.mark.parametrize("bad", [b"!", b"[]", b'{"language":"fr"}', b'{"language":[]}', b"\xff"])
+def test_preference_fallback(tmp_path, bad):
+    from photo_date_restore.gui import preferences
+    path = tmp_path / "prefs.json"
+    assert preferences.load_language(path) == "en"
+    path.write_bytes(bad)
+    assert preferences.load_language(path) == "en"
+    assert preferences.load_language(tmp_path) == "en"
+    assert not preferences.save_language("ja", path / "invalid")
+
+
+def test_language_is_atomic_and_is_the_only_preference(tmp_path, monkeypatch):
+    import json
+    from photo_date_restore.gui import preferences
+    path = tmp_path / "config/prefs.json"
+    assert preferences.save_language("ja", path)
+    assert json.loads(path.read_text()) == {"language": "ja"}
+    assert preferences.load_language(path) == "ja"
+
+    def fail(source, dest):
+        assert source.parent == dest.parent == path.parent
+        assert json.loads(source.read_text()) == {"language": "en"}
+        raise PermissionError("denied")
+
+    monkeypatch.setattr(preferences.os, "replace", fail)
+    assert not preferences.save_language("en", path)
+    assert preferences.load_language(path) == "ja"
+    assert list(path.parent.iterdir()) == [path]
+
+
+def test_preference_locations(tmp_path, monkeypatch):
+    from photo_date_restore.gui import preferences
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    monkeypatch.setattr(preferences.sys, "platform", "darwin")
+    assert preferences.preference_path() == tmp_path / "Library/Application Support/Photo Date Restore/preferences.json"
+    monkeypatch.setattr(preferences.sys, "platform", "linux")
+    monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)
+    assert preferences.preference_path() == tmp_path / ".config/photo-date-restore/preferences.json"
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    assert preferences.preference_path() == tmp_path / "photo-date-restore/preferences.json"
+
+
+@pytest.mark.parametrize("mode,overwrite", [("copy", False), ("copy", True), ("in_place", True)])
+@pytest.mark.parametrize("dry", [True, False])
+@pytest.mark.parametrize("strict", [True, False])
+@pytest.mark.parametrize("zone", ["", "Asia/Tokyo"])
+def test_gui_matches_cli_options(tmp_path, mode, overwrite, dry, strict, zone):
+    from dataclasses import fields
+    settings = _valid_settings(tmp_path)
+    settings.save_mode, settings.dry_run = mode, dry
+    settings.strict_json_match, settings.timezone = strict, zone
+    settings.overwrite_output = overwrite
+    args = [settings.input_dir, "--exiftool", "exiftool"]
+    if mode == "copy":
+        args += ["--output", settings.output_dir]
+        if settings.overwrite_output:
+            args.append("--overwrite-output")
+    else:
+        args.append("--in-place")
+    if strict:
+        args.append("--strict-json-match")
+    if zone:
+        args += ["--timezone", zone]
+    if not dry:
+        args.append("--apply")
+    parsed = build_parser().parse_args(args)
+    expected = pipeline.Options(**{f.name: getattr(parsed, f.name) for f in fields(pipeline.Options)})
+    assert support.build_options(settings, "exiftool") == expected
+
+
+@pytest.mark.parametrize("link", [False, True])
+@pytest.mark.parametrize("kind", ["protected_root", "protected_child", "protected_parent", "report_input", "report_sources",
+                                   "copy_equal", "copy_nested", "copy_parent", "copy_sources"])
+def test_gui_resolved_paths(tmp_path, monkeypatch, link, kind):
+    settings = _valid_settings(tmp_path)
+    protected = tmp_path / "sources"
+    (protected / "album").mkdir(parents=True)
+    monkeypatch.setattr(pipeline, "PROTECTED_SOURCES_ROOT", protected)
+    source = Path(settings.input_dir)
+    target = {
+        "protected_root": protected, "protected_child": protected / "album", "protected_parent": tmp_path,
+        "report_input": source, "report_sources": protected,
+        "copy_equal": source, "copy_nested": source / "child", "copy_parent": tmp_path,
+        "copy_sources": protected,
+    }[kind]
+    if link:
+        alias = tmp_path / "alias"
+        alias.symlink_to(target, target_is_directory=True)
+        target = alias
+    settings.language = "ja"
+    settings.save_mode = "in_place"
+    if kind.startswith("report"):
+        settings.write_report = True
+        settings.report_path = str(target / "r.csv")
+    elif kind.startswith("copy"):
+        settings.save_mode = "copy"
+        settings.output_dir = str(target)
+    else:
+        settings.input_dir = str(target)
+    with pytest.raises(GuiValidationError) as exc:
+        support.validate_settings(settings)
+    assert "フォルダ" in str(exc.value) or "sources/" in str(exc.value) or "レポート" in str(exc.value)
+    if settings.write_report:
+        assert "report path must be outside" in str(exc.value)
+        assert not Path(settings.report_path).exists()

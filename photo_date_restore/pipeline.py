@@ -512,7 +512,7 @@ def _build_row(dir_path: Path, opts: Options, ctx: dict, decision: Optional[Deci
         row["status"] = Status.ERROR.value
         row["error"] = str(exc)
         if row.get("metadata_result") == "FAILED":
-            et.restore_original(path if opts.in_place else _dest_path(row, opts))
+            _restore_after_failure(row, _target_path(row, opts))
     _handle_json_move(row, sidecar, opts)
     return row
 
@@ -714,6 +714,15 @@ def _already_correct(target: Path, decision: Decision, file_type: str) -> bool:
     return mtime_ok and metadata_ok
 
 
+def _restore_after_failure(row: dict, target: Path) -> None:
+    """Keep the original failure and recovery location if rollback itself fails."""
+    try:
+        et.restore_original(target)
+    except OSError as exc:
+        error = row.get("error") or "verification failed"
+        row["error"] = f"{error}; restore failed ({target}_original): {exc}"
+
+
 def _apply(row: dict, source_path: Path, decision: Decision, file_type: str, opts: Options) -> None:
     target = _target_path(row, opts)
 
@@ -748,15 +757,26 @@ def _apply(row: dict, source_path: Path, decision: Decision, file_type: str, opt
 
     if decision.planned_metadata_action == "WRITE" and decision.selected_datetime is not None:
         row["metadata_result"] = "FAILED"
-        outcome = write_media_datetime(
-            file_type, target, decision.selected_datetime, decision.timezone_offset_seconds,
-            exiftool_path=opts.exiftool_path,
-        )
-        if not outcome.success or not outcome.verified:
-            et.restore_original(target)
+        # Never consume a backup from a previous failed recovery.
+        backup = target.with_name(target.name + "_original")
+        if opts.in_place and (backup.exists() or backup.is_symlink()):
+            row["status"] = Status.ERROR.value
+            row["error"] = f"Existing recovery file: {backup}"
+            return
+        try:
+            outcome = write_media_datetime(
+                file_type, target, decision.selected_datetime, decision.timezone_offset_seconds,
+                exiftool_path=opts.exiftool_path,
+            )
+        except et.ExifToolError as exc:
             row["status"] = Status.VERIFY_FAILED.value
-            row["metadata_result"] = "FAILED"
+            row["error"] = str(exc)
+            _restore_after_failure(row, target)
+            return
+        if not outcome.success or not outcome.verified:
+            row["status"] = Status.VERIFY_FAILED.value
             row["error"] = outcome.error
+            _restore_after_failure(row, target)
             return
         et.discard_original_backup(target)
         row["metadata_result"] = "DONE"

@@ -4,7 +4,7 @@
 
 - Document type: design and maintenance specification; English translation
 - Repository: `takeout-album-exporter`
-- State: v1.3.0. The 2026-12-10 and 2026-11-10 addenda update the v1.0 base design
+- State: v1.4.0 (released). The 2026-12-13, 2026-12-10 and 2026-11-10 addenda update the v1.0 base design
 - Encoding: UTF-8 without a BOM
 - Real-data investigation: 2026-08-27
 - Investigation environment: macOS (Darwin 25.6.0, APFS), ExifTool 13.55, Python 3.9.6, ffmpeg available
@@ -15,6 +15,7 @@ The Japanese document is canonical. This translation preserves its design decisi
 
 | Date | Change |
 | --- | --- |
+| 2026-12-13 | v1.4.0 GUI language and save mode |
 | 2026-12-10 | v1.3.0 mtime restoration without JSON |
 | 2026-11-10 | v1.2.0: normal/strict modes, shared results and detailed-report addendum |
 | 2026-08-27 | Initial design, including real-data investigation |
@@ -24,6 +25,23 @@ The Japanese document is canonical. This translation preserves its design decisi
 ## Current implementation correspondence
 
 The original design record is intentionally retained in the Japanese canonical document. The completed implementation has a smaller CLI and a less fragmented module layout than some original proposals. Current commands are defined by `photo-date-restore --help` and [usage.md](usage.md).
+
+### 2026-12-13 addendum for the v1.4.0 GUI
+
+- Start in English. Selecting **日本語** under **Language / 言語** at the top right changes the UI immediately. Save only the language code (`en` or `ja`) per user. Invalid or unreadable preferences fall back to English. Preserve existing log text, report column names and decision codes.
+- Start each session in `copy` with Dry run on. Output overwrite applies only to same-named copies. Selecting `in_place` on a backed-up working folder turns Dry run back on and ignores the retained output settings. The GUI always passes `move_json=None`. Only the CLI supports `--move-json`.
+- Reject in-place input that overlaps protected `sources/` after resolving links. Validate the report independently in both modes. For each in-place apply, show the absolute path and require explicit consent once after validation and before writes. Default to Cancel. Confirm report replacement separately. Disable language, mode and Start during processing. Use the captured settings for processing and opening the folder.
+- For a direct Google Photos album without JSON, normal mode restores only `mtime` from a trustworthy embedded capture date and timezone evidence. For Google Takeout, a unique match with `photoTakenTime` and timezone evidence can supply a missing capture date on supported formats. Both modes use v1.3.0 date rules.
+- Preview with Dry run and keep a separate recoverable backup. On ExifTool write, read-back or verification failures, both the CLI and GUI attempt recovery from the temporary backup, record `VERIFY_FAILED` and continue. If recovery fails, keep `_original` and record the error and location in the row and GUI log. An existing recovery file blocks an in-place metadata write with `ERROR`. Cancellation leaves finalized changes in place.
+
+### Date rules and requirements in v1.4.0
+
+- The current priority in §6.1 takes precedence over historical proposals. Preserve existing candidates and compare them with the uniquely matched JSON.
+- Without an embedded candidate, restore `mtime` from a unique match’s `photoTakenTime`. For local capture metadata, first use a consistent offset confirmed by explicit offsets or GPS on at least three uniquely matched files in the same folder, then the requested timezone. Without either, restore only `mtime`. A unique sidecar with only `creationTime` leaves dates unchanged (`OK_EXIF` with an existing candidate, otherwise `NO_DATE`).
+- For missing and ambiguous matches, follow the v1.3.0 and v1.2.0 addenda respectively. Neither supplies sibling evidence. Of these two, only ambiguous matches in normal mode can use inferred offsets.
+- Both the GUI and CLI require ExifTool even for Dry run. A requested report and its missing parent directories are created even during preview. CLI `--version` works on its own.
+
+### Base v1.0 implementation
 
 - Exactly one mode is required: `--output DIR` or `--in-place`.
 - Dry-run is the default; filesystem changes require `--apply`, except an explicitly requested report.
@@ -172,16 +190,16 @@ The implemented tiers are:
 
 ### 6.1 Whitelist
 
-Trustworthy existing capture candidates are selected by tag priority: EXIF `DateTimeOriginal`, EXIF `CreateDate`, approved XMP capture tags such as Photoshop `DateCreated`, and supported QuickTime creation tags. Existing EXIF `ModifyDate` is only a lower-priority candidate where the design explicitly permits it.
+Check `EXIF:DateTimeOriginal`, `EXIF:CreateDate`, `XMP:DateCreated` and `XMP:DateTimeOriginal` in that order. Only a unique match permits `EXIF:ModifyDate` as a last, low-confidence candidate. QuickTime creation tags are outside the current whitelist.
 
 If no trusted existing candidate exists, JSON `photoTakenTime.timestamp` is the v1.0 source. The following are excluded: `creationTime`, `XMP:MetadataDate`, `XMP:ModifyDate`, ICC profile dates, filesystem timestamps, album dates, and standalone QuickTime media-modify time.
 
 ### 6.2 Decision cases
 
 - Existing capture time plus JSON: compare them. Keep existing metadata on a match; write nothing on conflict.
-- Existing capture time without usable JSON: trust existing metadata (`OK_EXIF`).
+- Existing capture time and a unique valid sidecar without `photoTakenTime`: keep existing metadata (`OK_EXIF`).
 - No existing capture time plus `photoTakenTime`: always use its UTC instant for `mtime`; write local metadata only if timezone evidence exists.
-- Only `creationTime`: `NO_DATE` in v1.0.
+- A unique sidecar with only `creationTime` and no embedded candidate yields `NO_DATE`.
 - No candidate: `NO_DATE`.
 
 ### 6.3 EXIF/JSON comparison
@@ -212,13 +230,13 @@ The system-local timezone is deliberately not a candidate. The capture location 
 
 | Priority | Evidence | `timezone_source` |
 | --- | --- | --- |
-| 1 | Media `OffsetTimeOriginal` or equivalent explicit offset | `EXPLICIT` |
+| 1 | Media `OffsetTimeOriginal` | `EXPLICIT` |
 | 2 | Offset derived from local capture time versus `GPSDateTime` | `GPS` |
 | 3 | At least three consistent explicit/GPS observations in the same directory | `INFERRED` |
 | 4 | User-supplied IANA `--timezone` | `CLI` |
 | 5 | No supported evidence | `NONE` |
 
-When restoring from JSON, a supported metadata writer records local time and an offset together. This preserves the absolute instant. Historical `--utc`, geo inference, disable-sibling, and no-offset alternatives are not implemented.
+Without an embedded candidate, start at priority 3. Without a JSON match, skip priority 3. When restoring from JSON, a supported metadata writer records local time and an offset together. This preserves the absolute instant. Historical `--utc`, geo inference, disable-sibling, and no-offset alternatives are not implemented.
 
 ## 9. ExifTool writes
 
@@ -236,7 +254,7 @@ Do not write IFD0 `ModifyDate` as capture time. When `photoTakenTime` is uniquel
 
 ### 9.1 Verification and rollback
 
-After a write, read the target back and verify expected datetime, relevant offset, file type, dimensions where applicable, and nonzero size. ExifTool's `<file>_original` remains until verification succeeds. On in-place failure, restore it and report `VERIFY_FAILED`; on success, remove the backup. No completed run should leave an unintended `_original`.
+After a write, read the target back and verify expected datetime, relevant offset, file type, dimensions where applicable, and nonzero size. ExifTool's `<file>_original` remains until verification succeeds. On failure, attempt recovery and report `VERIFY_FAILED`. Remove the backup after successful verification. These are verification requirements. The current `mediawrite._verify` does not independently compare offsets or MIME types. If recovery fails in either mode, keep `_original` and record its path in `error`.
 
 Historical proposals for QuickTime write tags, `--preserve-xattr`, and PNG eXIf are retained in the Japanese record but are not available in v1.0. HEIC/HEIF and video metadata writes are unsupported in the current version.
 
@@ -313,7 +331,7 @@ status, old_mtime, new_mtime, error, message
 | `NO_DATE` | No allowed capture source |
 | `AMBIGUOUS_JSON` | Non-unique match or failed 1:1 constraint |
 | `UNSUPPORTED` | Enum value; current pipeline normally reports unsupported metadata format in `message` |
-| `VERIFY_FAILED` | Read-back verification failed |
+| `VERIFY_FAILED` | ExifTool write, read-back or verification failed |
 | `OUTPUT_EXISTS` | Different output exists and overwrite is disabled |
 | `SKIPPED` | Reserved enum value, not normally emitted |
 | `ERROR` | Processing/I/O error |
@@ -536,7 +554,7 @@ Verification sequence:
 2. Compare expected datetime to the second.
 3. Compare a written offset.
 4. Confirm file type, dimensions where applicable, and nonzero size.
-5. On failure, report VERIFY_FAILED and restore the in-place backup.
+5. On failure, report VERIFY_FAILED and attempt recovery from the backup.
 6. On success, remove <file>_original.
 ```
 
@@ -644,11 +662,12 @@ Implemented now:
   --report PATH, --report-format {csv,jsonl}, --csv-no-bom
   --overwrite-output, --move-json DIR
   --conflict-seconds N, --tz-tolerance N
-  --exiftool PATH, --version (subject to required parser arguments)
+  --exiftool PATH, -v/--verbose, --strict-json-match, --overwrite-report
+  --version (works on its own)
 
 Historical proposals, not implemented:
   --limit N, --jobs N, --resume REPORT
-  --verbose, --quiet
+  --quiet
   --json-fallback {none,creation-time}, --prefer-json, --filename-date
   --on-conflict {skip,report-only,use-exif,use-json}
   --utc, --tz-from-geo, --no-tz-from-siblings, --no-write-offset

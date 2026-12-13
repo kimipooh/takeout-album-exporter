@@ -2,7 +2,7 @@
 
 - 文書種別: 設計・保守仕様（日本語正本）
 - 対象リポジトリ: `takeout-album-exporter`
-- 状態: **v1.3.0**（基礎設計 v1.0、2026-12-10 および 2026-11-10 の追補を適用）。実装との差異は本書冒頭の「現行実装との対応」を優先する。
+- 状態: **v1.4.0 正式版**（基礎設計 v1.0、2026-12-13、2026-12-10 および 2026-11-10 の追補を適用）。実装との差異は本書冒頭の「現行実装との対応」を優先する。
 - 文字コード: UTF-8 (BOM なし)。本書は Codex CLI への実装引き継ぎ入力として機械処理されるため、`CLAUDE.md` の「機械処理される可能性が高い Markdown は BOM なし」規定を適用する。
 - 実データ調査日: 2026-08-27
 - 調査環境: macOS (Darwin 25.6.0, APFS), ExifTool 13.55, Python 3.9.6, ffmpeg あり
@@ -11,6 +11,7 @@
 
 | 日付 | 内容 |
 | --- | --- |
+| 2026-12-13 | v1.4.0 の GUI 言語切替と保存方法 |
 | 2026-12-10 | v1.3.0 の JSON なしファイルの mtime 復元 |
 | 2026-11-10 | v1.2.0: 通常／strict モード、共通結果、詳細 report の追補 |
 | 2026-08-27 | 初版設計（実データ調査含む） |
@@ -21,9 +22,24 @@
 
 本書は初版の設計判断、実データ調査、将来案を情報を落とさず保持している。一方、実装後のモジュール構成やCLIは一部が当初案と異なる。現在利用できる操作は [`usage.md`](usage.md) と `photo-date-restore --help` を正とし、本書中の `--resume`、`--jobs`、`--json-fallback creation-time`、`--enable-heic`、`--enable-video`、`--add-offset`、`--edited-policy`、`--filename-date`、`albums.csv`、明示的なbirth time制御は、すべて未実装または将来案である。
 
-基礎実装v1.0の要点は次のとおり。
+### 2026-12-13 追補 v1.4.0 の GUI
 
-- 必須の排他的モードは `--output DIR` または `--in-place`。既定はdry-runで、実変更には `--apply` が必要。
+- 初回は英語。画面右上の **Language / 言語** で **日本語** を選ぶと即時に切り替わる。言語コード（`en` / `ja`）だけをユーザー別に保存する。設定が読めない場合や値が不正な場合は英語で起動する。既存のログとレポートの列名・判定コードを翻訳しない。
+- 起動時は常に `copy` とテスト実行を選択する。出力先の同名ファイルの上書きはコピー時だけ有効。原本を別途保管した作業用フォルダで `in_place` を選ぶとテスト実行が再び有効になり、出力先と上書き設定を保持したまま処理対象から外す。GUI では `move_json=None` とし、`--move-json` は CLI 専用とする。
+- 直接更新の入力はリンク解決後に保護対象 `sources/` と重なる場合は拒否する。レポートは両モードで独立して検証する。直接更新の実行時は検証後、書き込み前に毎回一度だけ絶対パスを表示し、明示的な同意を求める。既定はキャンセル。既存レポートの置き換えは別途確認する。実行中は言語・保存方法・開始を無効にし、処理とフォルダを開く操作には開始時の設定を使う。
+- Google フォトから直接取得した JSON なしのアルバムでは、信頼できる埋め込み撮影日時と時差の根拠から通常モードで `mtime` のみを復元する。Google Takeout では一意対応した `photoTakenTime` と時差の根拠から対応形式の欠落日時を補える。日時判定は両モードとも v1.3.0 と共通。
+- テスト実行で変更予定を確認し、復元できるバックアップを別に保管する。CLI と GUI は ExifTool の書き込み・読み戻し・検証失敗時に一時バックアップから復元を試み、`VERIFY_FAILED` を記録して処理を続ける。復元失敗時は `_original` を保持し、原因と場所を結果行と GUI ログに残す。直接更新時に既存の復旧ファイルがあればメタデータを書き込まず `ERROR` とする。途中キャンセルは確定済みの変更を取り消さない。
+
+### v1.4.0 での日時判定と実行条件
+
+- §6～8 の当初案に対し、現行の埋め込み撮影日時の優先順は `EXIF:DateTimeOriginal` → `EXIF:CreateDate` → `XMP:DateCreated` → `XMP:DateTimeOriginal`。QuickTime の日時は候補に含めない。一意対応時のみ `EXIF:ModifyDate` を最後の低信頼候補にする。候補があれば JSON と照合し、既存値を保持する。
+- 有効な JSON と一意に対応し、埋め込み候補がない場合は `photoTakenTime` から `mtime` を復元する。現地の撮影日時を書き込むには、同一フォルダの一意対応で明示時差または GPS により裏付けられた 3 件以上の一致、次いで指定タイムゾーンを使う。どちらもなければ `mtime` のみ。JSON に `creationTime` しかない場合は日時を変更しない（既存候補ありなら `OK_EXIF`、なしなら `NO_DATE`）。
+- 対応なしは v1.3.0、曖昧な対応は v1.2.0 の追補を適用する。どちらも時差推定の根拠にしない。通常モードで推定結果を利用できるのは、このうち曖昧な対応だけである。
+- CLI・GUI のいずれもテスト実行には ExifTool が必要。明示した詳細レポートと必要な親フォルダはテスト実行でも作成する。CLI の `--version` は単独で使える。
+
+### 基礎実装 v1.0 の要点
+
+- 必須の排他的モードは `--output DIR` または `--in-place`。既定はテスト実行（`--dry-run`）で、メディアの変更には `--apply` が必要。
 - メタデータ書き込み対応はJPEG、TIFF、PNG。HEICと動画は解析・mtime対象になり得るが、メタデータ書き込みは未対応。
 - `creationTime` は読み取りとレポート表示のみで、撮影日時には採用しない。
 - reportの実列は `photo_date_restore/report.py` の `REPORT_COLUMNS`、statusの実名は `photo_date_restore/models.py` の `Status` が正である。
@@ -35,7 +51,7 @@ v1.0公開前の限定修正により、次の安全上の差異は解消済み�
 
 - `--timezone`は`zoneinfo.ZoneInfo`で処理開始前に検証し、無効なIANA名はCLIエラーとする。
 - 対応名のsidecarが構文破損、読取り不能、必須値不正なら`NO_JSON`ではなく`ERROR`とし、原因をreportへ残してメディア・mtime・JSONを変更しない。
-- dry-runで`planned_mtime_action=SET`なら、`new_mtime`へapply時に設定予定のUTC absolute instantを表示する。実ファイルのmtimeは変更しない。
+- テスト実行で `planned_mtime_action=SET` なら、`new_mtime`へapply時に設定予定のUTC absolute instantを表示する。実ファイルのmtimeは変更しない。
 
 次の差異は今回の対象外として維持する。
 
@@ -70,7 +86,7 @@ Google Takeout でエクスポートした Google フォトの写真・動画に
 5. EXIF がなければ JSON から復元する
 6. 判断できないものは CONFLICT として残す
 7. JSON 原本を削除しない
-8. dry-run 可能
+8. テスト実行が可能
 9. 全変更を監査可能
 10. 再実行可能（idempotent）
 ```
@@ -420,7 +436,7 @@ is_media_sidecar(j) :=
 
 **明示的に列挙したタグ以外は絶対に撮影日時候補にしない。**
 
-#### 採用可（撮影日時を意味するもの）
+#### 当初案の候補（現行の採用範囲は冒頭の「v1.4.0 での日時判定と実行条件」を参照）
 
 | 優先 | ソース | 種別 | タイムゾーン | 備考 |
 | --- | --- | --- | --- | --- |
@@ -494,7 +510,7 @@ is_media_sidecar(j) :=
                            ↓
                     現状と比較 → 変更不要なら NO_CHANGE（§17）
                            ↓
-              dry-run → レポートのみ / apply → copy or in-place
+              テスト実行 → 指定したレポートのみ保存 / apply → copy or in-place
                            ↓
                     EXIF 書き込み（§9）→ 読み戻し検証（§9.4）
                            ↓
@@ -564,7 +580,7 @@ EXPLICIT（本体の明示オフセットタグ、または --timezone 一致）
 
 ---
 
-## 7. EXIF と JSON の優先順位（まとめ）
+## 7. EXIF と JSON の優先順位（当初案）
 
 ```
 【A】本体に撮影日時がある場合
@@ -641,19 +657,13 @@ GPTH の Issue #436 / #450 で報告されている「日付がおかしい」�
 
 | 優先 | 手段 | `tz_source` | 条件 |
 | --- | --- | --- | --- |
-| 1 | メディア本体の `OffsetTimeOriginal` / `Keys:CreationDate` のオフセット | `EXPLICIT` | 存在すれば常に最優先（ファイル自身が明示的に記録した一次情報のため） |
+| 1 | メディア本体の `OffsetTimeOriginal` | `EXPLICIT` | 存在すれば常に最優先（ファイル自身が明示的に記録した一次情報のため） |
 | 2 | 本体の `GPSDateTime` と `DateTimeOriginal` の差 → 15 分丸め（§6.3） | `GPS` | 両方存在すれば。実データ 17/18 件で利用可 |
-| 3 | **同一ディレクトリ内の兄弟ファイル**で、上記 1・2 いずれかにより確定したオフセットが
-      **既定 3 件以上、矛盾なく一致**する場合、その値 | `INFERRED` | `--no-tz-from-siblings` で無効化可（既定 ON）。JSON `geoData` の緯度経度からの推定
-      （`timezonefinder`、`--tz-from-geo` で opt-in）も本 tier の追加根拠として扱う。実データでは
-      `IMG_0102.PNG`（EXIF なし）に対し、同一アルバムの JPEG 17 枚（tier GPS で確定済み）から +09:00 を導ける |
-| 4 | `--timezone <IANA名>` の明示指定 | `CLI` | 利用者が明示した場合。**1〜3 の実測的根拠より優先度を下げる**：
-      ファイル自身や兄弟ファイルの物理的証拠がある場合はそちらを信頼し、`--timezone` は
-      「証拠が無いファイルを救済する既定値」として使う（旅行中に撮った 1 枚だけ違うタイムゾーンだった、
-      という実測結果を上書きしないため） |
-| 5 | 上記いずれでも確定できない | `NONE` | **推測しない。** ローカル日時メタデータは書かない。
-      JSON `photoTakenTime` は UTC 絶対時刻として mtime 修復にのみ使う（`JSON_TIME_MTIME_ONLY` /
-      `TIMEZONE_REQUIRED_FOR_METADATA`。§7 ケース【B】） |
+| 3 | 同一ディレクトリ内で一意に照合した他ファイルの時差 | `INFERRED` | 上記 1・2 で確定した時差が 3 件以上あり、矛盾なく一致する場合。調査例では EXIF のない PNG に対し、GPS で確定した JPEG 17 枚から +09:00 を導けた |
+| 4 | `--timezone <IANA名>` の明示指定 | `CLI` | 利用者が指定した場合に使う。ファイル自身や同じフォルダの他ファイルの根拠を優先する |
+| 5 | 上記いずれでも確定できない | `NONE` | ローカル日時メタデータは書かない。撮影日時の欠落時は一意に対応した JSON の `photoTakenTime` から `mtime` のみ修復する（`JSON_TIME_MTIME_ONLY`） |
+
+当初案の `Keys:CreationDate`、`--no-tz-from-siblings`、JSON の緯度経度からの推定（`--tz-from-geo`）は未実装。埋め込み候補がなければ 3 から判定する。対応 JSON のないファイルは 3 を使わない。
 
 `--timezone` が指定されており、かつ §6.3 の `implied_offset` と一致する場合、その `MATCH_TZ` 判定は
 `EXIF_JSON_MATCH_TZ_EXPLICIT` として扱う（利用者の明示指定も「明示的な確定」の一種とみなす）。
@@ -706,10 +716,10 @@ GPTH の Issue #436 / #450 で報告されている「日付がおかしい」�
    `Apple:RunTimeValue` 等を持つ）を壊すリスクがある。§1 の「カメラ固有の既存メタデータを不必要に破壊してはいけない」に反する。
 4. QuickTime の UTC 変換（`-api QuickTimeUTC=1`）は Python 側で自前実装すると事故率が高い（§3.7 で実測済み）。
 
-**トレードオフの受け入れ**: 外部依存が増える。対策として、
+**当初案の外部依存対策**（以下は未実装。現行版はテスト実行でも ExifTool が必要）
 
 - 起動時に `exiftool -ver` を確認し、**バージョンと存在をレポートヘッダに記録**する
-- 未インストール時は **解析・dry-run は続行**（EXIF 読み取りは piexif/Pillow で JPEG のみフォールバック）、
+- 未インストール時は **解析・テスト実行は続行**（EXIF 読み取りは piexif/Pillow で JPEG のみフォールバック）、
   **書き込み系はエラーで停止**し、`brew install exiftool` を案内する
 - 大量処理は `exiftool -stay_open True -@ <argfile>` の常駐セッション（または `PyExifTool`）で 1 プロセスに集約
 
@@ -759,13 +769,13 @@ HEIC / HEIF と動画は現行版ではメタデータ書き込み未対応で�
    - ImageWidth / ImageHeight が書き込み前と同一（画像破損の簡易検知）
    - ファイルサイズ > 0
 3. 不一致 → status = VERIFY_FAILED
-   - in-place: ExifTool が残した `<file>_original` から復元する
-   - copy   : 出力ファイルを削除する（原本は無傷）
-4. 一致 → in-place の `<file>_original` を削除
+   - 両モードとも対象の <file>_original があれば復元を試みる
+   - 復元失敗時はバックアップを保持し、場所を error に記録する
+4. 一致 → 対象の <file>_original を削除
 ```
 
 **in-place では `-overwrite_original` を使わない。** ExifTool の既定動作（`<file>_original` を残す）を
-そのまま利用し、**検証成功後に自分で削除する**。これによりロールバック経路が常に存在する。
+そのまま利用し、**検証成功後に自分で削除する**。上記は検証要件であり、現行の `mediawrite._verify` はオフセットや MIME タイプを個別には照合しない。
 
 なお ExifTool には `-overwrite_original_in_place` もあり、inode と拡張属性（macOS の xattr、
 Finder タグ、Google Drive の同期メタデータ）を保持できる。`_original` 方式と併用できないため、
@@ -974,9 +984,9 @@ v1.3.0 追補の JSON なしの判定を行う。既存の本体メタデータ�
 
 ---
 
-## 14. dry-run
+## 14. テスト実行（`--dry-run`）
 
-**提案: 既定を dry-run にし、`--apply` を明示した場合のみ実際に書き込む。**
+**提案: テスト実行を既定とし、`--apply` を明示した場合のみメディアや JSON に変更を加える。**
 
 利用者の叩き台は「`--dry-run` を必須レベルの機能として」だったが、
 **安全側の既定（fail-safe default）** にすることで「うっかり本実行」を構造的に防げる。
@@ -984,10 +994,10 @@ v1.3.0 追補の JSON なしの判定を行う。既存の本体メタデータ�
 
 | モード | 指定 | 挙動 |
 | --- | --- | --- |
-| dry-run（既定） | 何も指定しない、または `--dry-run` | 解析とレポート出力のみ |
+| テスト実行（既定） | 何も指定しない、または `--dry-run` | 解析とレポート出力のみ |
 | 実行 | `--apply` | 実際に書き込む |
 
-dry-run で **行わないこと**（要求仕様どおり）:
+テスト実行で **行わないこと**（要求仕様どおり）:
 
 ```
 ファイル変更 / EXIF 書き込み / mtime 変更 / ファイルコピー / JSON 移動 / ディレクトリ作成
@@ -995,7 +1005,7 @@ dry-run で **行わないこと**（要求仕様どおり）:
 
 明示指定したレポートの保存と、その親ディレクトリの作成は例外です。
 
-dry-run で **行うこと**:
+テスト実行で **行うこと**:
 
 - 全ファイルの走査・JSON 対応付け・メタデータ読み取り・日時決定・照合
 - 「何をする予定か」を `action` 列として出力（例: `COPY+WRITE_EXIF+SET_MTIME`）
@@ -1003,7 +1013,7 @@ dry-run で **行うこと**:
 - 集計サマリ（status 別件数、CONFLICT / AMBIGUOUS の一覧）
 
 実装上の担保: 書き込みを行う関数はすべて `Applier` インターフェース経由とし、
-dry-run では `NoOpApplier` を注入する。**個々のロジックに `if dry_run:` を散らさない**
+テスト実行では `NoOpApplier` を注入する。**個々のロジックに `if dry_run:` を散らさない**
 （散らすと必ずどこかで漏れる）。
 
 ---
@@ -1079,7 +1089,7 @@ dry-run では `NoOpApplier` を注入する。**個々のロジックに `if dr
 | `NO_DATE` | どこにも撮影日時がない |
 | `AMBIGUOUS_JSON` | JSON 候補が一意に決まらない。書き込みしない |
 | `UNSUPPORTED` | 未対応形式 |
-| `VERIFY_FAILED` | 書き込み後の読み戻し検証に失敗 |
+| `VERIFY_FAILED` | ExifTool の書き込み、読み戻し、検証のいずれかに失敗 |
 | `OUTPUT_EXISTS` | 出力先に既存ファイルがありスキップ |
 | `SKIPPED` | 利用者指定のフィルタにより除外 |
 | `ERROR` | 例外 |
@@ -1098,14 +1108,16 @@ dry-run では `NoOpApplier` を注入する。**個々のロジックに `if dr
 
 ## 16. エラー処理
 
+以下は当初案を含む。容量の事前確認やシグナル処理など未実装の項目があるため、現行の挙動は冒頭の「現行実装との対応」と利用マニュアルを参照する。
+
 | 事象 | 扱い |
 | --- | --- |
 | JSON が壊れている（`JSONDecodeError`） | `ERROR`。ファイルは変更しない。処理は継続 |
 | JSON が UTF-8 でない | `errors="replace"` では読まず、UTF-8 / UTF-8-SIG / CP932 の順で試行。全滅なら `ERROR`（GPTH #143 相当） |
 | `timestamp` が数値化できない / 負 / 極端な値（< 1970-01-01 または > 現在 + 1 日） | `ERROR` として記録し採用しない（GPTH #436 の 1970 問題対策） |
-| `photoTakenTime` が存在するが `timestamp` キーがない | `NO_DATE` 相当として扱い、`notes` に記録 |
-| ExifTool が非ゼロ終了 | 当該ファイルを `ERROR`。全体は継続。ExifTool の stderr を `error` 列へ |
-| ExifTool 未インストール | 解析のみ続行、書き込み系オプション指定時は起動時に致命的エラー |
+| `photoTakenTime` が存在するが `timestamp` キーがない | 対応するメディアの `ERROR`（`SIDECAR_PARSE_ERROR`） |
+| ExifTool 書き込み失敗 | 当該ファイルを `VERIFY_FAILED` として復元を試み、処理を継続 |
+| ExifTool 未インストール | テスト実行を含め、処理開始前にエラー |
 | ファイルが読めない / 権限なし | `ERROR` |
 | ファイルサイズ 0 | `ERROR`（書き込まない） |
 | シンボリックリンク | 既定でスキップ（`--follow-symlinks` で追従。ループ検出必須） |
@@ -1207,15 +1219,15 @@ Python パッケージとして `python -m photo_date_restore` でも、
       --in-place               その場で上書き（明示指定必須）
 
 実行制御
-      --dry-run                解析のみ（既定。後方互換のため受け付ける）
-      --apply                  実際に書き込む
+      --dry-run                テスト実行（既定。写真や動画は変更しません。後方互換のため受け付けます）
+      --apply                  実際に書き込む（指定しない場合はテスト実行）
   -y, --yes                    in-place の確認プロンプトを省略
       --limit N                先頭 N 件だけ処理（試験用）
       --jobs N                 並列数（既定 1。ExifTool 常駐セッションを N 個持つ）
       --resume REPORT          前回レポートを読み、処理済みをスキップ
 
 レポート
-      --report PATH            監査レポート出力先（.csv / .jsonl）
+      --report PATH            詳細レポートの保存先（.csv / .jsonl。テスト実行でも保存します）
       --report-format {csv,jsonl}
       --csv-no-bom
   -v, --verbose / -q, --quiet
@@ -1270,7 +1282,7 @@ Python パッケージとして `python -m photo_date_restore` でも、
 ### 19.3 使用例
 
 ```bash
-# 1. まず何が起きるか確認（既定 dry-run）
+# 1. まずテスト実行（既定）で変更予定を確認
 photo-date-restore sources/Takeout --output out --report report-dry-run.csv
 
 # 2. 問題なければ実行
@@ -1358,7 +1370,7 @@ takeout-album-exporter/
 - **★印のモジュール（`sidecar` / `tz` / `decide`）は副作用ゼロの純関数**にする。
   ファイル I/O も ExifTool 呼び出しも含まない。入力は dataclass、出力は dataclass。
   → 本ツールの正しさの中核はここに集中し、**実ファイルなしで網羅的にテストできる**。
-- **すべての書き込みは `Applier` 経由**。dry-run は `NoOpApplier` の注入で実現し、
+- **すべての書き込みは `Applier` 経由**。テスト実行は `NoOpApplier` の注入で実現し、
   ロジック側に `if dry_run:` を書かない（§14）。
 - `ExifToolSession` は context manager とし、`-stay_open True -@ -` で 1 プロセスを再利用。
   `__exit__` で確実に終了させる。
@@ -1506,7 +1518,7 @@ Codex CLI への引き継ぎ単位として、以下のフェーズに分割す�
 - `scan` / `jsonmeta` / `sidecar` / `metaread` / `exiftool`（読み取りのみ）/ `tz` / `decide` / `report`
 - CLI は `--dry-run` のみ実装。`--apply` は「未実装」エラー
 - Unit テスト（§21.2 全ケース）+ 合成フィクスチャ生成
-- **完了条件**: `sources/Takeout` に対する dry-run レポートが §22.1〜22.3 の期待値と一致する
+- **完了条件**: `sources/Takeout` に対するテスト実行のレポートが §22.1〜22.3 の期待値と一致する
 - この時点で「壊すコードが 1 行も無い」状態を作り、判断ロジックの正しさを確定させる
 
 ### Phase 1: copy mode
@@ -1601,7 +1613,7 @@ v1.2.0 で通常モードを既定にしました。JSON 対応が曖昧なら�
 
 曖昧な経路の offset 優先順は `EXPLICIT` → `GPS` → `INFERRED` → `CLI`。明示 offset は `EXIF:DateTimeOriginal` に属する `OffsetTimeOriginal` だけを使います。EXPLICIT と GPS が矛盾すれば `EVIDENCE_CONFLICT` で停止します。一意に対応した siblings 3件以上の整合した根拠だけを推定に使います。`--timezone` は撮影日のローカル時刻で評価し、DST 重複・欠落時刻はそれぞれ `DST_AMBIGUOUS` / `DST_NONEXISTENT` で要確認です。より強い根拠で解決済みなら、その根拠を保持し、CLI timezone が異なる場合や DST のため解決できない場合は `TIMEZONE_ARG_DIFFERS` に記録します。端末の timezone は使用しません。`EXIF:ModifyDate` しかない曖昧ケースは低信頼のため変更せず、通常モードでは `LOW_CONFIDENCE_CAPTURE_DATETIME` を記録します（一意対応時の ModifyDate 動作は不変）。
 
-GUI で詳細を保存するには `Save detailed report`（既定 OFF）を有効にし、既存の `Select...` で保存先を選びます。既定は CSV、JSONL も選べます。CLI は `--report PATH`（形式は `--report-format csv|jsonl` でも指定可能）です。CSV は既定で UTF-8 BOM 付きです。CLI の `--csv-no-bom` で BOM を省略できます。GUI の CSV は BOM 付きで保存されます。dry-run でも明示指定した report とその親フォルダは作成できます。OUTPUT 内に保存する場合は OUTPUT も親フォルダとして作成されます。メディアと sidecar JSON は変更しません。
+GUI で詳細を保存するには `Save detailed report`（既定 OFF）を有効にし、既存の `Select...` で保存先を選びます。既定は CSV、JSONL も選べます。CLI は `--report PATH`（形式は `--report-format csv|jsonl` でも指定可能）です。CSV は既定で UTF-8 BOM 付きです。CLI の `--csv-no-bom` で BOM を省略できます。GUI の CSV は BOM 付きで保存されます。テスト実行でも、指定したレポートは保存され、必要に応じて親フォルダが作成されます。OUTPUT 内に保存する場合は OUTPUT も親フォルダとして作成されます。メディアと sidecar JSON は変更しません。
 
 保存先は INPUT 内、保護対象 `sources/` 内、`--move-json` 退避先内、既存ディレクトリ・特殊ファイル、メディア拡張子・`.json` を拒否します。symlink 解決後にも確認します。OUTPUT 内は許可されます。既存 report は黙って上書きしません。CLI は `--overwrite-report`、または TTY での `[y/N]` 確認が必要です。非対話では未許可の既存 report を処理前に拒否します。GUI は Start 前の `Replace existing report?` で確認し、No なら処理しません。保存失敗は写真処理と分けて表示し、完了結果を保持して再処理しません（CLI 終了コード 4）。Cancel 後の report は処理済みの確定行だけを含むとログに表示します。
 
@@ -1609,7 +1621,7 @@ CLI の従来の先頭行・status 別行は維持し、続けて `results:`（c
 
 ### 互換性・追加列・終了コード
 
-新 status は `EXIF_TZ_RESOLVED_AMBIGUOUS_JSON`。既存 status と全既存列の順序・意味は保持します。`json_candidates` は従来の候補／競合件数、`json_photo_taken_time` は一意対応 JSON のみ（曖昧候補で埋めない）、`new_mtime` は dry-run でも予定値です。新列は既存列の後ろに追加します。
+新 status は `EXIF_TZ_RESOLVED_AMBIGUOUS_JSON`。既存 status と全既存列の順序・意味は保持します。`json_candidates` は従来の候補／競合件数、`json_photo_taken_time` は一意対応 JSON のみ（曖昧候補で埋めない）、`new_mtime` はテスト実行でも予定値です。新列は既存列の後ろに追加します。
 
 | 追加列 | 値・意味 |
 | --- | --- |
@@ -1621,7 +1633,7 @@ CLI の従来の先頭行・status 別行は維持し、続けて `results:`（c
 | `datetime_consistency` | `MATCH` / `MATCH_WITH_OFFSET` / `OFFSET_POSSIBLE` / `MISMATCH` / `NOT_COMPARABLE` |
 | `capture_datetime_utc`, `capture_datetime_basis` | 解決した絶対時刻と根拠（例 `EXIF:DateTimeOriginal+EXPLICIT`、`JSON:photoTakenTime`）。未解決は空欄 |
 | `mtime_basis` | `FILE_EVIDENCE` / `JSON_PHOTO_TAKEN_TIME` / `NONE` |
-| `planned_mtime`, `applied_mtime` | 予定値、実適用後の値（dry-run の実績は空欄） |
+| `planned_mtime`, `applied_mtime` | 予定値、実適用後の値（テスト実行時は `applied_mtime` が空欄） |
 | `mtime_result`, `metadata_result`, `json_move_result` | `PLANNED` / `DONE` / `NOT_NEEDED` / `NONE` / `SKIPPED` / `FAILED` |
 
 `review_reason` は `STRICT_JSON_MATCH` / `NO_CAPTURE_DATETIME` / `LOW_CONFIDENCE_CAPTURE_DATETIME` / `TIMEZONE_UNRESOLVED` / `EVIDENCE_CONFLICT` / `DST_AMBIGUOUS` / `DST_NONEXISTENT` / `JSON_EXIF_CONFLICT` / `NO_DATE`。注意コードは `JSON_MATCH_UNCONFIRMED` / `CANDIDATE_JSON_MISMATCH` / `TIMEZONE_ARG_DIFFERS` / `GPS_NOT_TZ_SHAPED` / `CAPTURE_DATETIME_OUT_OF_RANGE` です。候補 JSON が1件で時差未解決なら、時計差が時差形でも `OFFSET_POSSIBLE` と記録するだけで変更しません。複数候補では比較しません。
