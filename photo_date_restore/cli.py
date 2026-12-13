@@ -36,13 +36,13 @@ def build_parser() -> argparse.ArgumentParser:
     mode.add_argument("-o", "--output", type=Path, help="別フォルダへ出力（推奨）")
     mode.add_argument("--in-place", action="store_true", help="その場で上書き（明示指定必須）")
 
-    p.add_argument("--apply", action="store_true", help="実際に書き込む（既定は dry-run）")
-    p.add_argument("--dry-run", action="store_true", help="解析のみ（既定。後方互換のため受け付ける）")
+    p.add_argument("--apply", action="store_true", help="実際に書き込む（指定しない場合はテスト実行）")
+    p.add_argument("--dry-run", action="store_true", help="テスト実行（既定。写真や動画は変更しません。後方互換のため受け付けます）")
     p.add_argument("-y", "--yes", action="store_true", help="in-place の確認プロンプトを省略")
 
     p.add_argument("--timezone", type=_timezone_arg, default=None, help="IANA タイムゾーン名（例 Asia/Tokyo）")
 
-    p.add_argument("--report", type=Path, default=None, help="監査レポート出力先（.csv / .jsonl）")
+    p.add_argument("--report", type=Path, default=None, help="詳細レポートの保存先（.csv / .jsonl。テスト実行でも保存します）")
     p.add_argument("--strict-json-match", action="store_true", help="有効なメディア用 JSON と一意に対応する場合のみ日時を変更")
     p.add_argument("--overwrite-report", action="store_true", help="既存レポートの上書きを許可する")
     p.add_argument("--report-format", choices=["csv", "jsonl"], default=None)

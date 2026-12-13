@@ -62,6 +62,10 @@ class _Root:
 def _bare_app():
     app = object.__new__(PhotoDateRestoreApp)
     app.root = _Root()
+    app._starting = False
+    app.language = SimpleNamespace(get=lambda: "en")
+    app.mode_buttons = []
+    app.language_buttons = []
     app.events = queue.Queue()
     app.status = _Value()
     app.progress = _Widget()
@@ -74,7 +78,7 @@ def _bare_app():
     return app
 
 
-def test_strict_match_checkbox_label_and_default(monkeypatch):
+def test_strict_match_checkbox_label_and_default(monkeypatch, tmp_path):
     checkboxes = []
 
     class Widget:
@@ -85,6 +89,7 @@ def test_strict_match_checkbox_label_and_default(monkeypatch):
             pass
 
         rowconfigure = columnconfigure = lambda self, *args, **kwargs: None
+        configure = grid_remove = rowconfigure
         title = minsize = protocol = after = rowconfigure
 
     def checkbutton(*args, **kwargs):
@@ -94,7 +99,7 @@ def test_strict_match_checkbox_label_and_default(monkeypatch):
     def variable(value=None):
         return SimpleNamespace(get=lambda: value)
 
-    widget_names = ("Frame", "Label", "Entry", "Button", "LabelFrame", "Combobox", "Progressbar")
+    widget_names = ("Radiobutton", "Frame", "Label", "Entry", "Button", "LabelFrame", "Combobox", "Progressbar")
     ttk = SimpleNamespace(**{name: Widget for name in widget_names}, Checkbutton=checkbutton)
     monkeypatch.setattr(gui_app, "ttk", ttk)
     monkeypatch.setattr(gui_app, "scrolledtext", SimpleNamespace(ScrolledText=Widget))
@@ -102,7 +107,7 @@ def test_strict_match_checkbox_label_and_default(monkeypatch):
     monkeypatch.setattr(gui_app.tk, "BooleanVar", variable)
     for name in ("_install_about_menu", "_set_report_widgets_state", "_check_exiftool_at_startup"):
         monkeypatch.setattr(PhotoDateRestoreApp, name, lambda self: None)
-    app = PhotoDateRestoreApp(Widget())
+    app = PhotoDateRestoreApp(Widget(), tmp_path / "preferences.json")
 
     assert app.strict_json_match.get() is False
     assert [item["text"] for item in checkboxes if item["variable"] is app.strict_json_match] == [
@@ -199,7 +204,7 @@ def test_finish_success_has_no_completion_popup_for_normal_or_cancel(monkeypatch
     monkeypatch.setattr(gui_app.messagebox, "showinfo", lambda *args: popups.append(args), raising=False)
     for cancelled in (False, True):
         app = _bare_app()
-        app.running_settings = SimpleNamespace(dry_run=True, write_report=False)
+        app.running_settings = gui_app.support.GuiSettings(dry_run=True, write_report=False)
         app.cancel_event = threading.Event()
         if cancelled:
             app.cancel_event.set()
