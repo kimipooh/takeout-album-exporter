@@ -2,20 +2,37 @@
 
 Operates only on copies made into tmp_path — never touches sources/Takeout.
 """
-from datetime import datetime
+import json
+from datetime import datetime, timedelta, timezone
 
 from photo_date_restore import exiftool_client as et
 from photo_date_restore.mediawrite import write_media_datetime
 
-from conftest import copy_sample, requires_exiftool, requires_real_samples
+from conftest import SOURCES_TAKEOUT, copy_sample, requires_exiftool, requires_real_samples
+
+
+def _copy_by_capture_time(suffix, local_time, tmp_path):
+    """Use the test's +09:00 write time to identify one local sample."""
+    timestamp = local_time.replace(tzinfo=timezone(timedelta(hours=9))).timestamp()
+    matches = []
+    for media in SOURCES_TAKEOUT.rglob("*"):
+        if media.suffix != suffix or not media.is_file():
+            continue
+        sidecar = media.with_name(media.name + ".supplemental-metadata.json")
+        data = json.loads(sidecar.read_bytes())
+        if data["title"] == media.name and int(data["photoTakenTime"]["timestamp"]) == timestamp:
+            matches.append(media.relative_to(SOURCES_TAKEOUT))
+    assert len(matches) == 1, "Expected one local sample matching the suffix and capture time"
+    return copy_sample(str(matches[0]), tmp_path)
 
 
 @requires_exiftool
 @requires_real_samples
 def test_write_jpeg_datetime_preserves_dimensions_and_verifies(tmp_path):
-    jpg = copy_sample("Google フォト/集合写真/DSC08207.jpg", tmp_path)
+    dt = datetime(2026, 3, 25, 21, 59, 54)
+    jpg = _copy_by_capture_time(".jpg", dt, tmp_path)
     before = et.read_tags(jpg)
-    outcome = write_media_datetime("JPEG", jpg, datetime(2026, 3, 25, 21, 59, 54), 32400)
+    outcome = write_media_datetime("JPEG", jpg, dt, 32400)
     assert outcome.success
     assert outcome.verified, outcome.error
 
@@ -33,11 +50,12 @@ def test_write_jpeg_datetime_preserves_dimensions_and_verifies(tmp_path):
 @requires_exiftool
 @requires_real_samples
 def test_write_jpeg_preserves_existing_xmp_and_icc(tmp_path):
-    jpg = copy_sample("Google フォト/集合写真/DSC08207.jpg", tmp_path)
+    dt = datetime(2026, 3, 25, 21, 59, 54)
+    jpg = _copy_by_capture_time(".jpg", dt, tmp_path)
     before_all = et.read_tags(jpg)  # sanity: has some metadata already (XMP:MetadataDate)
     assert "XMP:MetadataDate" in before_all
 
-    outcome = write_media_datetime("JPEG", jpg, datetime(2026, 3, 25, 21, 59, 54), 32400)
+    outcome = write_media_datetime("JPEG", jpg, dt, 32400)
     assert outcome.success and outcome.verified
 
     after_all = et.read_tags(jpg)
@@ -48,8 +66,9 @@ def test_write_jpeg_preserves_existing_xmp_and_icc(tmp_path):
 @requires_exiftool
 @requires_real_samples
 def test_write_png_datetime_via_xmp(tmp_path):
-    png = copy_sample("Google フォト/第１９回図書館総合展/IMG_6498.PNG", tmp_path)
-    outcome = write_media_datetime("PNG", png, datetime(2017, 11, 7, 8, 48, 3), 32400)
+    dt = datetime(2017, 11, 7, 8, 48, 3)
+    png = _copy_by_capture_time(".PNG", dt, tmp_path)
+    outcome = write_media_datetime("PNG", png, dt, 32400)
     assert outcome.success
     assert outcome.verified, outcome.error
 
@@ -62,8 +81,8 @@ def test_write_png_datetime_via_xmp(tmp_path):
 @requires_exiftool
 @requires_real_samples
 def test_idempotent_second_write_is_a_noop_value(tmp_path):
-    jpg = copy_sample("Google フォト/集合写真/DSC08211.jpg", tmp_path)
     dt = datetime(2026, 3, 25, 21, 57, 10)
+    jpg = _copy_by_capture_time(".jpg", dt, tmp_path)
     write_media_datetime("JPEG", jpg, dt, 32400)
     et.discard_original_backup(jpg)
     size_after_first = jpg.stat().st_size
