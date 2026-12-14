@@ -3,9 +3,12 @@
 import io
 import marshal
 from pathlib import Path
+import runpy
 import stat
 import struct
 import subprocess
+import sys
+from unittest.mock import Mock
 import zipfile
 import zlib
 
@@ -218,3 +221,25 @@ def test_symlinks_and_app_unchanged(tmp_path, capsys):
     path = tmp_path / "link.zip"
     path.write_bytes(archive([(info, b"../../secret-folder")]))
     assert "ERROR UNSAFE_LINK" in run(capsys, 1, path)
+
+
+def test_spec_filters_combined_analysis_data(monkeypatch):
+    spec = Path(__file__).resolve().parents[1] / "packaging/photo-date-restore-gui.spec"
+    hooks = Mock()
+    monkeypatch.setitem(sys.modules, "PyInstaller.utils.hooks", hooks)
+    monkeypatch.setattr("importlib.metadata.version", lambda name: "1.0")
+    keep = [
+        ("example-1.dist-info/METADATA", "direct_url.json", "DATA"),
+        ("example-1.dist-info/licenses/LICENSE", "license", "DATA"),
+        ("assets/direct_url.json", "asset", "DATA"),
+    ]
+    analysis = Mock(datas=keep + [
+        ("example-1.dist-info/direct_url.json", "explicit", "DATA"),
+        ("lib/other-2.dist-info/direct_url.json", "automatic", "DATA"),
+    ])
+    collect = Mock()
+    runpy.run_path(str(spec), init_globals={
+        "SPECPATH": str(spec.parent), "Analysis": Mock(return_value=analysis),
+        "PYZ": Mock(), "EXE": Mock(), "COLLECT": collect, "BUNDLE": Mock(),
+    })
+    assert collect.call_args.args[3] == keep

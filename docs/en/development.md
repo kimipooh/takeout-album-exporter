@@ -62,6 +62,6 @@ built="$work/dist/Photo Date Restore.app"
 "$py" "$work/src/scripts/check_release_privacy.py" "$built"
 ```
 
-For the official build, verify that the version command prints `1.4.0 1.4.0`. About and the bundle use installed metadata. The CLI and report use the source version. Even a regular install records a local URL, so the spec excludes only `direct_url.json` and retains `METADATA`, `RECORD` and licenses. The app looks for external ExifTool on `PATH`, then in `/opt/homebrew/bin` and `/usr/local/bin`.
+For the official build, verify that the version command prints `1.4.0 1.4.0`. About and the bundle use installed metadata. The CLI and report use the source version. Even a regular install records a local URL, so the spec excludes only `direct_url.json` from all `*.dist-info` directories, including those PyInstaller collects automatically, and retains `METADATA`, `RECORD` and licenses. The app looks for external ExifTool on `PATH`, then in `/opt/homebrew/bin` and `/usr/local/bin`.
 
 Continue in the same shell with the [release procedure](release.md). Run the same mandatory check on the ZIP and a freshly extracted app.
