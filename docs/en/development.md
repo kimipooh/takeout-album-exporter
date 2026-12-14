@@ -29,6 +29,36 @@ The tests in `tests/test_gui_in_place.py` that create hidden Tk windows require 
 "$HOME/.venvs/takeout-album-exporter/gui/bin/python" -m pytest -q -p no:cacheprovider
 ```
 
+## Local Takeout tests
+
+The real-data tests use the project's private, Git-ignored sample set under `sources/Takeout/` and ExifTool. They skip if either is absent. Keep the originals read-only. All writes go to temporary copies or output directories.
+
+No path configuration is needed. The pipeline tests identify the two albums by case-sensitive suffixes (for example, `Mixed/sample.PNG` and `JPEG/sample.jpg`). The write tests select a unique file by suffix, matching sidecar title and `photoTakenTime` at the test's +09:00 offset. Missing or ambiguous matches fail the test. An arbitrary export may have different contents.
+
+## Review tracked files before publication
+
+From the repository root, reuse the release detector on tracked working files. The package CLI rejects development files such as tests in a ZIP. This review prints only the one-based position in `git ls-files -z` and the matching rules.
+
+```bash
+"$HOME/.venvs/takeout-album-exporter/default/bin/python" - <<'PY'
+from argparse import Namespace
+from pathlib import Path
+from subprocess import check_output
+from scripts.check_release_privacy import Scanner, sensitive_terms
+
+scanner = Scanner(*sensitive_terms(Namespace(sensitive=[], sensitive_file=None)))
+paths = check_output(["git", "ls-files", "-z"]).decode().split("\0")[:-1]
+for index, path in enumerate(paths, 1):
+    rules = set()
+    scanner.scan(path.encode(), rules, path=True)
+    scanner.scan(Path(path).read_bytes(), rules)
+    if rules:
+        print(index, *sorted(rules))
+PY
+```
+
+Review each hit locally, including synthetic detector tests and documentation examples. To check private names, set `sensitive_file` to a private UTF-8 file outside the repository with one term per line. Also review names, share links, media IDs and screenshots manually. Run the [package checks](release.md) separately.
+
 ## Development install
 
 From the repository root, use an editable install in the external GUI environment for development and testing only. Reinstall after changing the version.

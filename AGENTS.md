@@ -28,7 +28,13 @@ Everything under `sources/`, especially `sources/Takeout/`, is original source d
 - Tests requiring writes must use `tmp_path`, another temporary directory, or a copied fixture outside `sources/`.
 - Before and after acceptance work, compare the source tree's relative paths, file count, size, `mtime_ns`, and SHA-256 values.
 
-The repository must ignore `sources/`; never add source photos or JSON to Git.
+## Public data handling
+
+- Use synthetic data by default in public tests, fixtures, sample code, README files and design documents. Never copy real album or folder names, filenames, personal names, personal email addresses or local paths into examples. Use reserved domains such as `example.com` for email examples.
+- Never copy GPS coordinates or EXIF from real photos or videos into public samples. Never use real Google Photos share URLs or media IDs. This rule requires no retroactive changes to the reviewed design examples at 35°N, 139°E, their altitude or the `0.0/0.0` no-location values.
+- Keep real test data and any identifying configuration in Git-ignored local fixtures or files. Keep `sources/` ignored and never add source photos or JSON to Git. Follow the read-only and temporary-copy rules under Protected data.
+- Anonymize investigation results before recording them. Keep personal information out of public logs and exclude work reports containing personal information from public files. Check screenshots for personal information before sharing.
+- Follow Release package privacy for every official and test package.
 
 ## Datetime safety
 
@@ -100,7 +106,7 @@ For every new or modified Markdown file, inspect the leading bytes before comple
 
 ## Release package privacy
 
-Build official packages from a fresh Git export in an isolated environment outside synced storage. Never distribute an editable build. For official and test builds, run `scripts/check_release_privacy.py` on the built app, the ZIP and a fresh extraction of the app as described in `docs/en/release.md`. Never publish a package that fails a check or cannot be fully inspected. Keep real personal data out of public logs, documentation and tests.
+Build official packages from a fresh Git export in an isolated environment outside synced storage. Never distribute an editable build. For official and test builds, run `scripts/check_release_privacy.py` on the built app, the ZIP and a fresh extraction of the app as described in `docs/en/release.md`. Never publish a package that fails a check or cannot be fully inspected.
 
 ## Git policy
 
