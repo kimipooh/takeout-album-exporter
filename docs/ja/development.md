@@ -62,6 +62,6 @@ built="$work/dist/Photo Date Restore.app"
 "$py" "$work/src/scripts/check_release_privacy.py" "$built"
 ```
 
-正式版の確認コマンドの出力は `1.4.0 1.4.0` です。About とバンドルの版はインストール済みの情報、CLI とレポートはソースの版を使います。通常インストールでもローカルの URL が残るため、spec は `direct_url.json` だけを除外し、`METADATA`、`RECORD`、ライセンスなどを保持します。ExifTool は同梱せず、起動時に `PATH`、`/opt/homebrew/bin`、`/usr/local/bin` を順に検索します。
+正式版の確認コマンドの出力は `1.4.0 1.4.0` です。About とバンドルの版はインストール済みの情報、CLI とレポートはソースの版を使います。通常インストールでもローカルの URL が残るため、spec は PyInstaller が自動収集したものを含むすべての `*.dist-info` ディレクトリから `direct_url.json` だけを除外し、`METADATA`、`RECORD`、ライセンスなどを保持します。ExifTool は同梱せず、起動時に `PATH`、`/opt/homebrew/bin`、`/usr/local/bin` を順に検索します。
 
 同じシェルで[リリース手順](release.md)に進み、ZIP と新規展開したアプリにも必ず同じ検査を実行してください。
