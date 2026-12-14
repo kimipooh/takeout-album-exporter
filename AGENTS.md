@@ -98,6 +98,10 @@ Use the repository's active Python environment and preserve existing test covera
 
 For every new or modified Markdown file, inspect the leading bytes before completion. Machine-consumed files such as `AGENTS.md` must be UTF-8 without BOM. Preserve the existing encoding of human-facing Markdown unless a specific requirement says otherwise. Non-Markdown files must not gain a BOM unless explicitly required.
 
+## Release package privacy
+
+Build official packages from a fresh Git export in an isolated environment outside synced storage. Never distribute an editable build. For official and test builds, run `scripts/check_release_privacy.py` on the built app, the ZIP and a fresh extraction of the app as described in `docs/en/release.md`. Never publish a package that fails a check or cannot be fully inspected. Keep real personal data out of public logs, documentation and tests.
+
 ## Git policy
 
 - Work on the requested feature branch and inspect `git status` before and after changes.

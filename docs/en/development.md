@@ -29,20 +29,39 @@ The tests in `tests/test_gui_in_place.py` that create hidden Tk windows require 
 "$HOME/.venvs/takeout-album-exporter/gui/bin/python" -m pytest -q -p no:cacheprovider
 ```
 
-## GUI environment and build
+## Development install
 
-At the repository root, prepare the external GUI environment at `$HOME/.venvs/takeout-album-exporter/gui`, refresh the installed package metadata, then build.
+From the repository root, use an editable install in the external GUI environment for development and testing only. Reinstall after changing the version.
 
 ```bash
 "$HOME/.venvs/takeout-album-exporter/gui/bin/pip" install -e . --no-deps
 "$HOME/.venvs/takeout-album-exporter/gui/bin/python" -c 'from importlib.metadata import version; from photo_date_restore import __version__; print(version("photo-date-restore"), __version__)'
-"$HOME/.venvs/takeout-album-exporter/gui/bin/pyinstaller" --noconfirm packaging/photo-date-restore-gui.spec
 ```
 
-The result is `dist/Photo Date Restore.app`. The build uses `packaging/photo-date-restore-gui.spec`.
+## Official and test builds
 
-The app's About information and bundle version (`CFBundleShortVersionString` / `CFBundleVersion`) come from installed package metadata. The CLI `--version` and report field `app_version` use the source `__version__`. After changing the version, repeat the editable install above and check that the next command prints `1.4.0 1.4.0` before building.
+Never distribute a build from an editable environment. Run these commands from the repository root in a dedicated shell with HEAD at the intended commit. Uncommitted changes are excluded. Use a fresh export, virtual environment, work directory and output directory outside synced storage each time. Build from the temporary working directory so source-tree egg-info cannot shadow installed metadata.
 
-The launched `.app` does not bundle ExifTool; it searches `PATH`, `/opt/homebrew/bin`, then `/usr/local/bin`.
+```bash
+set -e
+work=$(mktemp -d /private/tmp/photo-date-restore.XXXXXX)
+mkdir "$work/src"
+git archive --format=tar --output="$work/source.tar" HEAD
+tar -xf "$work/source.tar" -C "$work/src"
+python3.14 -m venv "$work/venv"
+py="$work/venv/bin/python"
+"$py" -m pip install PyInstaller==6.22.2
+"$py" -m pip install --no-deps --no-compile "$work/src"
+(
+  cd "$work"
+  "$py" -I -c 'from importlib.metadata import version; from photo_date_restore import __version__; print(version("photo-date-restore"), __version__)'
+  "$py" -I -m PyInstaller --clean --workpath "$work/build" --distpath "$work/dist" \
+    "$work/src/packaging/photo-date-restore-gui.spec"
+)
+built="$work/dist/Photo Date Restore.app"
+"$py" "$work/src/scripts/check_release_privacy.py" "$built"
+```
 
-For distribution ZIP creation, verification, and manual GUI testing, see [release.md](release.md).
+For the official build, verify that the version command prints `1.4.0 1.4.0`. About and the bundle use installed metadata. The CLI and report use the source version. Even a regular install records a local URL, so the spec excludes only `direct_url.json` and retains `METADATA`, `RECORD` and licenses. The app looks for external ExifTool on `PATH`, then in `/opt/homebrew/bin` and `/usr/local/bin`.
+
+Continue in the same shell with the [release procedure](release.md). Run the same mandatory check on the ZIP and a freshly extracted app.
