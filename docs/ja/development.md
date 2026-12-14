@@ -29,6 +29,36 @@ brew install exiftool
 "$HOME/.venvs/takeout-album-exporter/gui/bin/python" -m pytest -q -p no:cacheprovider
 ```
 
+## ローカルの Takeout を使うテスト
+
+実データテストには、Git 管理外の `sources/Takeout/` にあるプロジェクト専用の非公開サンプルと ExifTool を使います。どちらかがない場合はスキップします。原本は読み取り専用とし、書き込み先は一時コピーか一時出力先に限定します。
+
+パスの設定は不要です。パイプラインのテストでは拡張子の大小を区別して2つのアルバムを特定します（架空例は `Mixed/sample.PNG` と `JPEG/sample.jpg`）。書き込みテストでは、拡張子、対応する JSON の `title` とファイル名の一致、テストの日時に +09:00 を適用した時刻と `photoTakenTime` の一致で1件に絞ります。該当なしや複数一致は失敗です。任意のエクスポートでは構成が異なる場合があります。
+
+## 公開前の追跡ファイルの確認
+
+リポジトリのルートで、配布物用の検出処理を使って作業ツリーの追跡ファイルを調べます。配布物用 CLI にソースの ZIP を渡すと、テストなどの開発用ファイルもエラーになります。次の手順では `git ls-files -z` の順番（1始まり）と検出規則だけを表示します。
+
+```bash
+"$HOME/.venvs/takeout-album-exporter/default/bin/python" - <<'PY'
+from argparse import Namespace
+from pathlib import Path
+from subprocess import check_output
+from scripts.check_release_privacy import Scanner, sensitive_terms
+
+scanner = Scanner(*sensitive_terms(Namespace(sensitive=[], sensitive_file=None)))
+paths = check_output(["git", "ls-files", "-z"]).decode().split("\0")[:-1]
+for index, path in enumerate(paths, 1):
+    rules = set()
+    scanner.scan(path.encode(), rules, path=True)
+    scanner.scan(Path(path).read_bytes(), rules)
+    if rules:
+        print(index, *sorted(rules))
+PY
+```
+
+検出テストの合成データや文書の説明例も含め、一致箇所を手元で確認します。非公開の名前を照合する場合は、リポジトリ外に1行1語で保存した非公開の UTF-8 ファイルを `sensitive_file` に指定します。名前、共有リンク、メディア ID、スクリーンショットも目視で確認し、[配布物の検査](release.md)は別途実施してください。
+
 ## 開発用のインストール
 
 リポジトリのルートで、開発とテストに限り外部 GUI 環境に editable インストールできます。版を変更したら再インストールします。

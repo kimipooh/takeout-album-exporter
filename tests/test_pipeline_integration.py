@@ -20,6 +20,13 @@ def make_takeout_copy(tmp_path: Path) -> Path:
     return dest
 
 
+def _album_with_suffix(src: Path, suffix: str) -> str:
+    # The two albums have distinct case-sensitive suffixes (.JPG/.PNG vs .jpg).
+    albums = {p.parent for p in src.rglob("*") if p.suffix == suffix and p.is_file()}
+    assert len(albums) == 1, "Expected one local album with the requested suffix"
+    return next(iter(albums)).name
+
+
 @requires_exiftool
 @requires_real_samples
 def test_dry_run_makes_no_filesystem_changes(tmp_path):
@@ -53,11 +60,12 @@ def test_file_progress_notifies_once_per_finalized_row_in_dry_run_and_apply(tmp_
 
 @requires_exiftool
 @requires_real_samples
-def test_library_expo_album_gps_tz_inferred(tmp_path):
+def test_mixed_format_album_gps_tz_inferred(tmp_path):
     src = make_takeout_copy(tmp_path)
     out = tmp_path / "out"
     rows = run(Options(input=src, output=out, apply=False))
-    album_rows = [r for r in rows if r["album_name"] == "第１９回図書館総合展"]
+    album = _album_with_suffix(src, ".PNG")
+    album_rows = [r for r in rows if r["album_name"] == album]
     jpg_rows = [r for r in album_rows if r["file_type"] == "JPEG"]
     assert len(jpg_rows) == 17
     for r in jpg_rows:
@@ -68,7 +76,7 @@ def test_library_expo_album_gps_tz_inferred(tmp_path):
 
     png_rows = [r for r in album_rows if r["file_type"] == "PNG"]
     assert len(png_rows) == 1
-    # IMG_6498.PNG has XMP:DateCreated (whitelisted, §6.1) so it takes the
+    # The PNG has XMP:DateCreated (whitelisted, §6.1) so it takes the
     # case-A (existing-metadata) path; siblings' GPS-confirmed +09:00 backs
     # the match since the PNG itself has no GPS/offset tag of its own.
     assert png_rows[0]["status"] == Status.EXIF_JSON_MATCH_TZ_INFERRED.value
@@ -78,11 +86,12 @@ def test_library_expo_album_gps_tz_inferred(tmp_path):
 
 @requires_exiftool
 @requires_real_samples
-def test_group_photo_album_without_timezone_is_mtime_only(tmp_path):
+def test_jpeg_only_album_without_timezone_is_mtime_only(tmp_path):
     src = make_takeout_copy(tmp_path)
     out = tmp_path / "out"
     rows = run(Options(input=src, output=out, apply=False))
-    album_rows = [r for r in rows if r["album_name"] == "集合写真"]
+    album = _album_with_suffix(src, ".jpg")
+    album_rows = [r for r in rows if r["album_name"] == album]
     assert len(album_rows) == 4
     for r in album_rows:
         assert r["status"] == Status.JSON_TIME_MTIME_ONLY.value
@@ -92,11 +101,13 @@ def test_group_photo_album_without_timezone_is_mtime_only(tmp_path):
 
 @requires_exiftool
 @requires_real_samples
-def test_group_photo_album_with_explicit_timezone_writes_metadata(tmp_path):
+def test_jpeg_only_album_with_explicit_timezone_writes_metadata(tmp_path):
     src = make_takeout_copy(tmp_path)
     out = tmp_path / "out"
     rows = run(Options(input=src, output=out, apply=False, timezone="Asia/Tokyo"))
-    album_rows = [r for r in rows if r["album_name"] == "集合写真"]
+    album = _album_with_suffix(src, ".jpg")
+    album_rows = [r for r in rows if r["album_name"] == album]
+    assert len(album_rows) == 4
     for r in album_rows:
         assert r["status"] == Status.JSON_TIME_USED.value
         assert r["timezone_source"] == "CLI"
