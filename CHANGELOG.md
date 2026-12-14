@@ -19,6 +19,7 @@
 - On ExifTool write errors, read-back errors or verification failures, the CLI and GUI attempt to restore the temporary backup, record `VERIFY_FAILED` and continue with the next file.
 - If recovery fails, the tool keeps `<file>_original` and records its path in the report row and GUI log. If a recovery file already exists, in-place mode skips the metadata write and reports `ERROR` (`Existing recovery file`).
 - When launched from Finder without Homebrew directories in `PATH`, the GUI can now use the ExifTool it detected throughout processing.
+- Release packages now exclude local installation metadata and undergo a privacy check before publication.
 
 ## v1.3.0
 

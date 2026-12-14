@@ -4,26 +4,37 @@ Japanese: [../ja/release.md](../ja/release.md)
 
 This document is for maintainers. End users should use [usage.md](usage.md).
 
-## Create and verify the distribution ZIP
+## Mandatory release privacy checks
 
-Follow the [build guide](development.md) to refresh package metadata and build the `1.4.0` release. Keep trial ZIPs separate from the distribution archive.
-
-`dist/` is PyInstaller output and `release/` holds distribution ZIPs; neither is tracked by Git. Build the ZIP from `dist/Photo Date Restore.app` with macOS `ditto`. Do not use `zip`, which can drop extended attributes.
+For both official and test builds, follow the [isolated build procedure](development.md) through the check of the newly built app. In the same shell, check the ZIP and the app extracted into a new empty directory. **Block publication if any check fails, is missing or is inconclusive.** Use a fresh workspace each time and a distinct filename for test builds. Use macOS `ditto` to preserve extended attributes and links.
 
 ```bash
-ditto -c -k --sequesterRsrc --keepParent \
-  "dist/Photo Date Restore.app" \
-  "release/Photo-Date-Restore-v1.4.0-macOS-Apple-Silicon.zip"
+archive="$work/Photo-Date-Restore-v1.4.0-macOS-Apple-Silicon.zip"
+check="$work/src/scripts/check_release_privacy.py"
+ditto -c -k --sequesterRsrc --keepParent "$built" "$archive"
+"$py" "$check" "$archive"
+verify_dir=$(mktemp -d "$work/verify.XXXXXX")
+ditto -x -k "$archive" "$verify_dir"
+app="$verify_dir/Photo Date Restore.app"
+"$py" "$check" "$app"
 ```
 
-Extract it and confirm that the `.app` launches.
+### Reading the results
+
+- Exit 0 means no errors (review warnings), 1 means publication-blocking ERRORs and 2 means inspection failed. Code 2 takes precedence over 1. Confirm the summary shows at least one embedded ZIP, PKG and PYZ each. Investigate missing coverage, rebuild and repeat all checks.
+- `target#1!ZIP#6/…!PKG#2/…` identifies the argument and one-based member positions within each container. App traversal is depth-first in sorted name order. Asterisks and angle brackets mask names and excerpts. Counts are per rule per member. Never put personal values or raw paths in public logs, docs or tests.
+- The checker looks for the home path and available Git email anywhere. Missing Git email produces INFO. It flags login names in paths and ignores standalone names to avoid matching public author credits. Repeat `--sensitive TERM` for additional terms. Keep real values out of shell history by using `--sensitive-file PATH` on every check with a private UTF-8 file outside the repository, one term per line.
+- ERRORs include project or local `direct_url.json`, editable traces, file URLs, home, temporary and synced paths, sensitive terms, emails in local paths, credentials, absolute or escaping links and development files. Distributions have no need for `.git`, `.codex`, `.claude`, `tests`, `sources`, egg-info, `pyvenv.cfg`, `.DS_Store` or `.env*`.
+- `FILE_URL` flags `file:/path`, `file:///path` and host references such as `file://host/share` as ERRORs. The path must start with an ASCII URL character (excluding whitespace, quotes and angle brackets) or a valid multibyte UTF-8 character. This excludes bare schemes and descriptions such as `file:// scheme is supported`.
+- WARNINGs cover other emails (such as dependency authors), third-party nonlocal URL metadata, `__MACOSX` and `._*` extended attributes (payloads also scanned), and the image export paths in Tk's known `fileicon.tcl`. The last exception requires an exact SHA-256 match of the upstream file.
+
+### Coverage and limits
+
+The standard-library checker reads local builds without modifying them. It scans names, link targets, contents, nested ZIPs, PyInstaller PKG and PYZ in memory. It checks bytecode filenames as strings. It recognizes UTF-8, percent encoding, JSON escapes and some UTF-16LE. It cannot rule out text in images, unknown compression, obfuscation, data outside its patterns or all extracted extended attributes. Do not use it on untrusted external archives.
+
+## Verify the extracted app
 
 ```bash
-verify_dir=$(mktemp -d "${TMPDIR:-/tmp}/photo-date-restore-test.XXXXXX")
-ditto -x -k \
-  "release/Photo-Date-Restore-v1.4.0-macOS-Apple-Silicon.zip" \
-  "$verify_dir"
-app="$verify_dir/Photo Date Restore.app"
 plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist"
 plutil -extract CFBundleVersion raw "$app/Contents/Info.plist"
 codesign --verify --deep --strict "$app"
@@ -33,23 +44,13 @@ file "$app/Contents/MacOS/Photo Date Restore"
 
 Check that both versions are `1.4.0`, the signature is ad-hoc and the executable is arm64. Launch the extracted app and check that About also shows `1.4.0`.
 
-Check every level of the ZIP and the extracted tree. The first and third checks should return no `.DS_Store` or `._.DS_Store` entries. Review the `__MACOSX` and `._*` entries listed by the second and fourth checks.
-
-```bash
-archive="release/Photo-Date-Restore-v1.4.0-macOS-Apple-Silicon.zip"
-zipinfo -1 "$archive" | grep -E '(^|/)(\._)?\.DS_Store$'
-zipinfo -1 "$archive" | grep -E '(^|/)(__MACOSX(/|$)|\._[^/]+)'
-find "$verify_dir" \( -name .DS_Store -o -name ._.DS_Store \)
-find "$verify_dir" \( -name __MACOSX -o -name '._*' \)
-```
-
-`ditto -c` has no exclude option. If you find `.DS_Store` or its `._.DS_Store` counterpart, delete the `.DS_Store` files from the generated `dist/Photo Date Restore.app`, recreate the ZIP, and check again with an empty extraction directory. Leave the source files intact.
+Keep only verified ZIPs in `release/` for official builds or `release/test/` for trials. Preserve existing artifacts and keep the workspace until verification finishes. Git ignores `release/` and `dist/`.
 
 Calculate SHA-256 as the primary integrity value and MD5 as a supplementary check, then record them in the GitHub Release notes.
 
 ```bash
-shasum -a 256 "release/Photo-Date-Restore-v1.4.0-macOS-Apple-Silicon.zip"
-md5 "release/Photo-Date-Restore-v1.4.0-macOS-Apple-Silicon.zip"
+shasum -a 256 "$archive"
+md5 "$archive"
 ```
 
 Hashes change with each build, so do not embed them in the README or usage guide. The Apple Silicon (arm64) distribution has an ad-hoc signature and has not been notarized by Apple. Attach it to the GitHub Release manually.

@@ -4,26 +4,37 @@
 
 この文書は maintainer 向けです。一般利用者は [usage.md](usage.md) を参照してください。
 
-## 配布 ZIP の作成と検証
+## 配布前の必須プライバシー検査
 
-[ビルド手順](development.md)でパッケージ情報を更新し、正式版 `1.4.0` をビルドします。試験用の ZIP は配布物と分けて保管してください。
-
-`dist/` は PyInstaller の生成物、`release/` は配布 ZIP の置き場であり、いずれも Git 管理対象外です。`dist/Photo Date Restore.app` から macOS の `ditto` で ZIP を作成します。`zip` コマンドは拡張属性を落とすことがあるため使いません。
+正式版・試験版とも[隔離ビルド手順](development.md)で生成直後のアプリを検査し、同じシェルで ZIP と新しい空のディレクトリに展開したアプリを順に検査します。**いずれかが失敗、未実施、判定不能なら公開禁止です。** 毎回新しい作業先を使い、試験版は別名にしてください。拡張属性とリンクを保つため macOS の `ditto` を使います。
 
 ```bash
-ditto -c -k --sequesterRsrc --keepParent \
-  "dist/Photo Date Restore.app" \
-  "release/Photo-Date-Restore-v1.4.0-macOS-Apple-Silicon.zip"
+archive="$work/Photo-Date-Restore-v1.4.0-macOS-Apple-Silicon.zip"
+check="$work/src/scripts/check_release_privacy.py"
+ditto -c -k --sequesterRsrc --keepParent "$built" "$archive"
+"$py" "$check" "$archive"
+verify_dir=$(mktemp -d "$work/verify.XXXXXX")
+ditto -x -k "$archive" "$verify_dir"
+app="$verify_dir/Photo Date Restore.app"
+"$py" "$check" "$app"
 ```
 
-展開して `.app` が起動することを確認します。
+### 結果の読み方
+
+- 終了コードは 0 がエラーなし（警告は要確認）、1 が公開を阻止する ERROR、2 が検査失敗です。2 が 1 に優先します。集計で ZIP、PKG、PYZ が各 1 件以上開かれたことを確認してください。欠けていれば原因を調べ、再ビルドして全検査をやり直します。
+- `target#1!ZIP#6/…!PKG#2/…` は引数の順番と各コンテナでの 1 始まりの項目番号です。アプリ内は名前順の深さ優先です。`*` と山括弧は伏せ字です。同じ項目の同一ルールは 1 件と数えます。実名や生のパスは公開ログ、文書、テストに残しません。
+- ホームパスと取得可能な Git のメールは全体で検査します。メール取得失敗は INFO です。公開著作者名の誤検出を避けるため、ログイン名単独は無視し、パス要素なら ERROR とします。`--sensitive TERM` は繰り返し指定できます。実際の追加語は履歴に残さず、リポジトリ外の非公開 UTF-8 ファイルに 1 行 1 語で保存し、全検査で `--sensitive-file PATH` を指定してください。
+- ERROR は自パッケージまたはローカル由来の `direct_url.json`、editable の痕跡、ファイル URL、ホーム・一時・同期先パス、機密語、ローカルパス内のメール、認証情報、絶対リンク・外部に出るリンク、開発用ファイルです。`.git`、`.codex`、`.claude`、`tests`、`sources`、egg-info、`pyvenv.cfg`、`.DS_Store`、`.env*` などは配布に不要です。
+- `FILE_URL` は `file:/path`、`file:///path`、ホスト名を含む `file://host/share` などを ERROR とします。パスの先頭には URL に使える ASCII 文字（空白・引用符・山括弧を除く）か、正しい UTF-8 のマルチバイト文字が必要です。スキーム単独や `file:// scheme is supported` のような説明文は対象外です。
+- WARNING はその他のメール（依存ライブラリの著作者など）、第三者の非ローカル URL メタデータ、`__MACOSX`・`._*`（拡張属性。中身も検査）、既知の Tk `fileicon.tcl` の画像出力先です。最後の例外は上流ファイル全体の SHA-256 が一致した場合だけです。
+
+### 検査範囲と限界
+
+標準ライブラリの検査ツールはローカルで作った配布物を読み取り専用で調べます。名前、リンク先、内容、入れ子 ZIP、PyInstaller の PKG と PYZ をメモリ上で検査します。バイトコードのファイル名も文字列として照合します。UTF-8、パーセント符号化、JSON エスケープ、一部の UTF-16LE が対象です。画像内の文字、未知の圧縮形式、難読化、パターン外の情報、展開後の拡張属性すべてを検出できる保証はありません。信頼できない外部アーカイブには使わないでください。
+
+## 展開後の確認
 
 ```bash
-verify_dir=$(mktemp -d "${TMPDIR:-/tmp}/photo-date-restore-test.XXXXXX")
-ditto -x -k \
-  "release/Photo-Date-Restore-v1.4.0-macOS-Apple-Silicon.zip" \
-  "$verify_dir"
-app="$verify_dir/Photo Date Restore.app"
 plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist"
 plutil -extract CFBundleVersion raw "$app/Contents/Info.plist"
 codesign --verify --deep --strict "$app"
@@ -33,23 +44,13 @@ file "$app/Contents/MacOS/Photo Date Restore"
 
 両方のバージョンが `1.4.0`、署名が ad-hoc、実行ファイルが arm64 であることを確認します。展開したアプリを起動し、About の表示も `1.4.0` と一致することを確認してください。
 
-ZIP と展開先の全階層を確認します。下の 1 番目と 3 番目の確認コマンドは、`.DS_Store` と `._.DS_Store` がなければ出力しません。2 番目と 4 番目の確認コマンドが列挙する `__MACOSX` と `._*` の項目も確認します。
-
-```bash
-archive="release/Photo-Date-Restore-v1.4.0-macOS-Apple-Silicon.zip"
-zipinfo -1 "$archive" | grep -E '(^|/)(\._)?\.DS_Store$'
-zipinfo -1 "$archive" | grep -E '(^|/)(__MACOSX(/|$)|\._[^/]+)'
-find "$verify_dir" \( -name .DS_Store -o -name ._.DS_Store \)
-find "$verify_dir" \( -name __MACOSX -o -name '._*' \)
-```
-
-`ditto -c` には除外オプションがありません。`.DS_Store` や対応する `._.DS_Store` が見つかった場合は、生成物の `dist/Photo Date Restore.app` 内にある `.DS_Store` を削除して ZIP を作り直し、空の展開先で再確認します。ソース側のファイルは削除しません。
+検証を終えた ZIP だけを正式版は `release/`、試験版は `release/test/` に保管します。既存の配布物を上書きせず、検証完了まで作業先を保持します。`release/` と `dist/` は Git 管理外です。
 
 SHA-256 を主たる整合性確認値、MD5 を補助的な照合値として算出し、GitHub Release の説明へ記載します。
 
 ```bash
-shasum -a 256 "release/Photo-Date-Restore-v1.4.0-macOS-Apple-Silicon.zip"
-md5 "release/Photo-Date-Restore-v1.4.0-macOS-Apple-Silicon.zip"
+shasum -a 256 "$archive"
+md5 "$archive"
 ```
 
 ハッシュ値はビルドごとに変わるため、README や利用マニュアルへは埋め込みません。Apple Silicon（arm64）向け配布物は ad-hoc 署名で Apple の公証を受けておらず、GitHub Release へ手動で添付します。

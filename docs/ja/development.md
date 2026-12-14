@@ -29,20 +29,39 @@ brew install exiftool
 "$HOME/.venvs/takeout-album-exporter/gui/bin/python" -m pytest -q -p no:cacheprovider
 ```
 
-## GUI 用環境とビルド
+## 開発用のインストール
 
-リポジトリのルートで外部 GUI 環境 `$HOME/.venvs/takeout-album-exporter/gui` を用意し、インストール済みのパッケージ情報を更新してからビルドします。
+リポジトリのルートで、開発とテストに限り外部 GUI 環境に editable インストールできます。版を変更したら再インストールします。
 
 ```bash
 "$HOME/.venvs/takeout-album-exporter/gui/bin/pip" install -e . --no-deps
 "$HOME/.venvs/takeout-album-exporter/gui/bin/python" -c 'from importlib.metadata import version; from photo_date_restore import __version__; print(version("photo-date-restore"), __version__)'
-"$HOME/.venvs/takeout-album-exporter/gui/bin/pyinstaller" --noconfirm packaging/photo-date-restore-gui.spec
 ```
 
-生成物は `dist/Photo Date Restore.app` です。spec は `packaging/photo-date-restore-gui.spec` を使います。
+## 正式版と試験版のビルド
 
-`.app` の About 表示と spec の `CFBundleShortVersionString` / `CFBundleVersion` は、インストール済みのパッケージ情報を参照します。CLI の `--version` とレポートの `app_version` はソースの `__version__` を使います。版を変更したら上記の手順で再インストールし、確認コマンドの出力が `1.4.0 1.4.0` であることを確かめてからビルドしてください。
+配布用には editable 環境を使いません。リリース対象のコミットを HEAD にして、リポジトリのルートから専用のシェルで実行します。未コミットの内容は含まれません。毎回、同期領域外に新しいソース、仮想環境、作業先、出力先を用意します。ソース直下の egg-info がインストール済みの情報に優先しないよう、一時作業先からビルドします。
 
-起動した `.app` は ExifTool を同梱せず、`PATH`、`/opt/homebrew/bin`、`/usr/local/bin` を順に検索します。
+```bash
+set -e
+work=$(mktemp -d /private/tmp/photo-date-restore.XXXXXX)
+mkdir "$work/src"
+git archive --format=tar --output="$work/source.tar" HEAD
+tar -xf "$work/source.tar" -C "$work/src"
+python3.14 -m venv "$work/venv"
+py="$work/venv/bin/python"
+"$py" -m pip install PyInstaller==6.22.2
+"$py" -m pip install --no-deps --no-compile "$work/src"
+(
+  cd "$work"
+  "$py" -I -c 'from importlib.metadata import version; from photo_date_restore import __version__; print(version("photo-date-restore"), __version__)'
+  "$py" -I -m PyInstaller --clean --workpath "$work/build" --distpath "$work/dist" \
+    "$work/src/packaging/photo-date-restore-gui.spec"
+)
+built="$work/dist/Photo Date Restore.app"
+"$py" "$work/src/scripts/check_release_privacy.py" "$built"
+```
 
-配布 ZIP の作成、検証、手動 GUI テストは [release.md](release.md) を参照してください。
+正式版の確認コマンドの出力は `1.4.0 1.4.0` です。About とバンドルの版はインストール済みの情報、CLI とレポートはソースの版を使います。通常インストールでもローカルの URL が残るため、spec は `direct_url.json` だけを除外し、`METADATA`、`RECORD`、ライセンスなどを保持します。ExifTool は同梱せず、起動時に `PATH`、`/opt/homebrew/bin`、`/usr/local/bin` を順に検索します。
+
+同じシェルで[リリース手順](release.md)に進み、ZIP と新規展開したアプリにも必ず同じ検査を実行してください。

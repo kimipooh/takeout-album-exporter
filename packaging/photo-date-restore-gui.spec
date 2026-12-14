@@ -5,11 +5,23 @@ from pathlib import Path
 from PyInstaller.utils.hooks import copy_metadata
 
 
+def release_metadata():
+    # copy_metadata can return a whole dist-info directory. Expand it before
+    # filtering, preserving relative destinations including nested licenses.
+    for source, destination in copy_metadata("photo-date-restore"):
+        root = Path(source)
+        files = root.rglob("*") if root.is_dir() else [root]
+        for file in files:
+            if file.is_file() and file.name != "direct_url.json":
+                relative = file.relative_to(root).parent if file != root else Path()
+                yield str(file), str(Path(destination) / relative)
+
+
 a = Analysis(
     [str(Path(SPECPATH).parent / "photo_date_restore/gui/launcher.py")],
     pathex=[],
     binaries=[],
-    datas=copy_metadata("photo-date-restore"),
+    datas=list(release_metadata()),
     hiddenimports=["photo_date_restore.gui.app"],
     hookspath=[],
     hooksconfig={},
